@@ -639,7 +639,7 @@
   .g-ans .g-prompt { flex: 1; min-width: 0; }
   .g-ans > .spk { margin-top: 9px; }
   .g-feed .fc-btns button { min-height: 48px; }
-  /* O/X 3초 — 남은 시간을 보여 주는 한 줄. 의미가 있는 움직임이다. */
+  /* O/X 제한 시간 — 남은 시간을 보여 주는 한 줄. 의미가 있는 움직임이다. */
   .g-timer { height: 4px; margin: 10px 0 4px; background: #2a3040; border-radius: 2px; overflow: hidden; }
   .g-timer i { display: block; height: 100%; background: var(--gold); transform-origin: left; animation: gdTime linear forwards; }
   @keyframes gdTime { to { transform: scaleX(0); } }
@@ -1286,7 +1286,7 @@ const COL_DEL = "english_deleted";
 // 배포할 때마다 바꾼다. 실행 중인 페이지가 최신인지 판별하는 유일한 근거다.
 // GitHub Pages가 max-age=600을 보내고 iOS Safari는 그보다 더 오래 들고 있어서,
 // "고쳤는데 왜 그대로냐"가 반복됐다. 이 값으로 감지해 새로고침을 띄운다.
-const BUILD = "2026-11-29-02";
+const BUILD = "2026-11-29-03";
 
 // Supertonic 3 TTS 릴레이 (Hostinger VPS). iOS Safari가 프리미엄 음성을 웹에 주지 않아
 // 아이폰에서 기계음밖에 못 쓰던 문제를 서버 생성 mp3로 해결한다. 실패하면 기기 음성으로 폴백.
@@ -4963,7 +4963,7 @@ async function endGame() {
 // 내가 실제로 틀렸던 문장만으로 4종(O/X·고쳐 말하기·빈칸 선택·한→영)을 섞어 한 판 10문제.
 // 화면은 게임 탭을 그대로 쓴다. 기록은 1단계의 `drillRight`·`drillWrong` 에 들어간다:
 // **틀리면 그 자리에서**, 맞힘은 판이 끝날 때(한 번도 안 틀린 카드만) 저장한다.
-const OX_MS = 3000;
+const OX_MS = 7000;            // 3초는 너무 빨랐다 (2026-11-29 Patrick)
 const DRILL_KINDS = ["ox", "fix", "blank", "recall"];
 const DRILL_KIND_LABEL = { ox: "O/X 판정", fix: "고쳐 말하기", blank: "빈칸 선택", recall: "한→영 순간 인출" };
 let drillGamePattern = "";     // 빈 값 = 모든 패턴

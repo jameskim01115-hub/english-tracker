@@ -109,24 +109,59 @@ test("중복 검사: 같은 카테고리 안에서만", () => {
 
 const answer = (card, ok, date) => ({ ...card, ...app.call("drillRecordPatch", card, ok, date) });
 
-test("졸업: 서로 다른 날 3번 연속 맞히면 졸업", () => {
-  let c = drill();
-  c = answer(c, true, "2026-12-01");
-  c = answer(c, true, "2026-12-01");
-  assert.equal(app.call("drillStreak", c), 1);
-  c = answer(c, true, "2026-12-02");
-  assert.equal(app.call("isDrillGraduated", c), false);
-  c = answer(c, true, "2026-12-05");
-  assert.equal(app.call("isDrillGraduated", c), true);
-  assert.deepEqual(c.drillRight, ["2026-12-01", "2026-12-02", "2026-12-05"]);
+const state = (c, date) => app.call("drillState", c, date);
+
+test("간격: 3일·7일을 띄운 정답만 진도에 들어간다", () => {
+  let c = answer(drill(), true, "2026-12-01");
+  assert.equal(state(c, "2026-12-01").count, 1);
+  assert.equal(state(c, "2026-12-01").due, "2026-12-04");
+  c = answer(c, true, "2026-12-03");                       // 이르다
+  assert.equal(state(c, "2026-12-03").count, 1);
+  c = answer(c, true, "2026-12-04");
+  assert.equal(state(c, "2026-12-04").due, "2026-12-11");
+  c = answer(c, true, "2026-12-10");                       // 이르다
+  assert.equal(state(c, "2026-12-10").count, 2);
+  assert.equal(app.call("isDrillGraduated", c, "2026-12-10"), false);
+  c = answer(c, true, "2026-12-11");
+  assert.equal(state(c, "2026-12-11").count, 3);
+  assert.equal(app.call("isDrillGraduated", c, "2026-12-11"), true);
+});
+
+const passed = () => ["2026-12-01", "2026-12-04", "2026-12-11"].reduce((c, d) => answer(c, true, d), drill());
+
+test("졸업 확인: 30일 뒤 다시 나오고, 맞히면 최종 졸업", () => {
+  let c = passed();
+  assert.equal(state(c, "2026-12-11").due, "2027-01-10");
+  assert.equal(app.call("isDrillGraduated", c, "2027-01-09"), true);
+  assert.equal(app.call("isDrillGraduated", c, "2027-01-10"), false);
+  assert.equal(state(c, "2027-01-10").check, true);
+  c = answer(c, true, "2027-01-12");
+  assert.equal(state(c, "2027-01-12").final, true);
+  assert.equal(state(c, "2027-06-01").due, null);
+  assert.equal(app.call("isDrillGraduated", c, "2027-06-01"), true);
+});
+
+test("졸업 확인 전에 연습으로 맞혀도 확인한 것으로 치지 않고, 틀리면 처음부터", () => {
+  const early = answer(passed(), true, "2026-12-20");
+  assert.equal(state(early, "2027-01-10").final, false);
+  const wrong = answer(passed(), false, "2027-01-10");
+  assert.equal(state(wrong, "2027-01-10").count, 0);
+  assert.equal(app.call("isDrillGraduated", wrong, "2027-01-10"), false);
+});
+
+test("오늘 드릴 큐: 다음 간격이 안 된 카드는 빠지고, 확인 날이 되면 다시 나온다", () => {
+  app.setCards([drill({ id: "soon", drillRight: ["2026-12-09"] }), drill({ id: "ready", drillRight: ["2026-12-07"] }),
+    { ...passed(), id: "waiting" }, drill({ id: "check", drillRight: ["2026-10-01", "2026-10-04", "2026-10-11"] })]);
+  assert.deepEqual(app.run("return drillQueue().map(e => e.id).sort()"), ["check", "ready"]);
+  assert.equal(app.run("return drillNextDue()"), "2026-12-12");
 });
 
 test("졸업: 한 번 틀리면 0, 같은 날 다시 맞혀도 그날은 틀림", () => {
-  let c = answer(answer(drill(), true, "2026-12-01"), true, "2026-12-02");
-  c = answer(c, false, "2026-12-03");
-  c = answer(c, true, "2026-12-03");
-  assert.equal(app.call("drillStreak", c), 0);
-  assert.deepEqual(c.drillWrong, ["2026-12-03"]);
+  let c = answer(answer(drill(), true, "2026-12-01"), true, "2026-12-04");
+  c = answer(c, false, "2026-12-05");
+  c = answer(c, true, "2026-12-05");
+  assert.equal(app.call("drillState", c).count, 0);
+  assert.deepEqual(c.drillWrong, ["2026-12-05"]);
 });
 
 test("기록 패치는 원본 카드를 바꾸지 않는다", () => {
@@ -140,12 +175,12 @@ test("수동 졸업과 취소", () => {
   c = answer(c, false, "2026-12-02");
   assert.equal(app.call("isDrillGraduated", c), false);
   let d = drill();
-  for (const day of ["2026-12-01", "2026-12-02", "2026-12-03"]) d = answer(d, true, day);
-  d = { ...d, ...app.call("drillGradPatch", false, "2026-12-03") };
+  for (const day of ["2026-12-01", "2026-12-04", "2026-12-11"]) d = answer(d, true, day);
+  d = { ...d, ...app.call("drillGradPatch", false, "2026-12-11") };
   assert.equal(app.call("isDrillGraduated", d), false);
-  assert.equal(app.call("drillStreak", d), 0);
-  d = answer(d, true, "2026-12-04");
-  assert.equal(app.call("drillStreak", d), 1);
+  assert.equal(app.call("drillState", d).count, 0);
+  d = answer(d, true, "2026-12-12");
+  assert.equal(app.call("drillState", d).count, 1);
 });
 
 test("기존 큐(배울 표현·복습)에는 드릴 카드가 없다", () => {
@@ -217,7 +252,7 @@ test("저장 패치: 날짜는 덧붙이기만 한다 — 다른 기기의 기�
 
 test("두 기기 기록이 합쳐지면 같은 날 틀림이 이긴다", () => {
   const c = drill({ drillRight: ["2026-12-01", "2026-12-02", "2026-12-03"], drillWrong: ["2026-12-03"] });
-  assert.equal(app.call("drillStreak", c), 0);
+  assert.equal(app.call("drillState", c).count, 0);
   assert.equal(app.call("isDrillGraduated", c), false);
 });
 
@@ -274,10 +309,10 @@ test("빈칸: B 가 문장에 두 번 이상 나오면 자리를 알 수 없어 
 
 test("맞힘 기록은 판이 끝난 날이 아니라 답한 날짜로 남긴다", () => {
   app.setCards([drill({ id: "a" }), drill({ id: "b" })]);
-  const r = app.run(`let g = newDrillGame([{ id: "a", kind: "fix" }, { id: "b", kind: "fix" }, { id: "a", kind: "ox" }]);
+  const r = app.run(`let g = newDrillGame([{ id: "a", kind: "fix" }, { id: "b", kind: "recall" }, { id: "a", kind: "ox" }]);
     for (const day of ["2026-12-10", "2026-12-11", "2026-12-11"]) { g = { ...drillStep(g, true, day).game, i: g.i + 1 }; }
     return drillSummary(g, expressions).rights;`);
-  assert.deepEqual(r, [{ id: "a", d: "2026-12-10" }, { id: "b", d: "2026-12-11" }, { id: "a", d: "2026-12-11" }]);
+  assert.deepEqual(r, [{ id: "a", d: "2026-12-10" }, { id: "b", d: "2026-12-11" }]);
 });
 
 test("문제 종류: 카드 한 장에서 4종이 만들어지고, 틀린 문장이 없으면 O/X·고치기가 빠진다", () => {
@@ -338,7 +373,7 @@ test("진행: 틀린 문제는 뒤에 한 번만 다시 나오고, 원본 판은
 
 test("결과: 점수는 첫 시도 기준, 틀린 카드와 패턴별 정답률, 맞힘 기록 대상", () => {
   app.setCards([drill({ id: "a" }), drill({ id: "b", pattern: "관사" }), drill({ id: "c", pattern: "관사" })]);
-  const r = app.run(`let g = newDrillGame([{ id: "a", kind: "fix" }, { id: "b", kind: "ox" }, { id: "c", kind: "ox" }]);
+  const r = app.run(`let g = newDrillGame([{ id: "a", kind: "fix" }, { id: "b", kind: "recall" }, { id: "c", kind: "fix" }]);
     for (const ok of [false, true, true, true]) { g = { ...drillStep(g, ok).game, i: g.i + 1 }; }
     return drillSummary(g, expressions);`);
   assert.equal(r.score, 2);
@@ -346,4 +381,40 @@ test("결과: 점수는 첫 시도 기준, 틀린 카드와 패턴별 정답률,
   assert.deepEqual(r.wrong.map(e => e.id), ["a"]);
   assert.deepEqual(r.rights.map(x => x.id), ["b", "c"]);
   assert.deepEqual(r.patterns, [{ pattern: "전치사", ok: 0, total: 1 }, { pattern: "관사", ok: 2, total: 2 }]);
+});
+
+test("게임: O/X·빈칸만 맞힌 카드는 진도에 넣지 않는다", () => {
+  app.setCards([drill({ id: "a" }), drill({ id: "b" })]);
+  const r = app.run(`let g = newDrillGame([{ id: "a", kind: "ox" }, { id: "b", kind: "blank" }]);
+    for (const ok of [true, true]) { g = { ...drillStep(g, ok).game, i: g.i + 1 }; }
+    return drillSummary(g, expressions);`);
+  assert.deepEqual(r.rights, []);
+  assert.equal(r.score, 2);
+});
+
+test("기존 게임(전체 범위): 드릴은 틀림만 기록하고 맞힘은 진도에 넣지 않는다", () => {
+  assert.deepEqual(app.call("gameDrillPatch", drill(), true), { local: {}, write: {} });
+  const no = app.run(`today = "2026-12-10"; return gameDrillPatch(${JSON.stringify(drill())}, false);`);
+  assert.deepEqual(no.local, { drillWrong: ["2026-12-10"], drillGrad: false });
+  assert.deepEqual(no.write, { drillWrong: { union: ["2026-12-10"] }, drillGrad: false });
+});
+
+test("졸업 수: 확인 차례가 된 카드는 졸업으로 세지 않는다", () => {
+  const check = drill({ id: "c", drillRight: ["2026-10-01", "2026-10-04", "2026-10-11"] });
+  app.setCards([check, drill({ id: "g", drillGrad: true })]);
+  assert.equal(app.run("return drillGradCount(expressions)"), 1);
+});
+
+test("오늘 틀린 카드는 다음 차례가 내일이다", () => {
+  const c = drill({ id: "w", drillWrong: ["2026-12-10"] });
+  app.setCards([c, drill({ id: "later", drillRight: ["2026-12-09"] })]);
+  assert.equal(app.run("return drillNextDue()"), "2026-12-11");
+  assert.equal(app.run(`return drillStatusText(expressions[0])`), "0/3 · 다음 12/11");
+});
+
+test("게임 순서: 차례가 된 카드를 먼저 낸다", () => {
+  const due = drill({ id: "due", drillRight: ["2026-11-29", "2026-12-03"], ko: "가", wrong: "" });
+  const waiting = Array.from({ length: 12 }, (_, i) => drill({ id: "w" + i, drillRight: ["2026-12-09"], ko: "나" }));
+  app.setCards([...waiting, due]);
+  assert.equal(app.run("return buildDrillRounds(expressions, expressions)[0].id"), "due");
 });

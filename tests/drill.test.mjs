@@ -418,3 +418,60 @@ test("게임 순서: 차례가 된 카드를 먼저 낸다", () => {
   app.setCards([...waiting, due]);
   assert.equal(app.run("return buildDrillRounds(expressions, expressions)[0].id"), "due");
 });
+
+const done = ["2026-11-01", "2026-11-04", "2026-11-11"];
+const reopen = (cards, patterns) => {
+  app.setCards(cards);
+  return app.run(`return drillReopen(${JSON.stringify(patterns)})`);
+};
+
+test("재발: 같은 패턴의 졸업 카드(수동·확인 대기·확인 차례·최종)만 다시 연다", () => {
+  const r = reopen([
+    drill({ id: "manual", drillGrad: true }),
+    drill({ id: "waiting", drillRight: ["2026-11-28", "2026-12-01", "2026-12-08"] }),
+    drill({ id: "check", drillRight: done }),
+    drill({ id: "final", drillRight: [...done, "2026-12-05"] }),
+    drill({ id: "learning", drillRight: ["2026-12-01"] }),
+    drill({ id: "other", pattern: "관사", drillGrad: true }),
+    { ...newCard, pattern: "전치사", drillGrad: true },
+  ], ["전치사"]);
+  assert.deepEqual(r.map(x => x.id).sort(), ["check", "final", "manual", "waiting"]);
+});
+
+test("재발: 다시 연 카드는 0/3 이고 오늘 목록에 나오며 오늘 정답부터 센다", () => {
+  const card = drill({ id: "g", drillGrad: true, drillRight: done });
+  const [r] = reopen([card], ["전치사"]);
+  assert.deepEqual(r.patch, { drillGrad: false, drillReset: "2026-12-09" });
+  const opened = { ...card, ...r.patch };
+  app.setCards([opened]);
+  assert.equal(app.run("return drillState(expressions[0]).count"), 0);
+  assert.deepEqual(app.run("return drillQueue().map(e => e.id)"), ["g"]);
+  assert.equal(app.run(`return drillState({ ...expressions[0], drillRight: ${JSON.stringify([...done, "2026-12-10"])} }).count`), 1);
+});
+
+test("재발: 오늘 이미 답한 카드는 내일 정답부터 센다", () => {
+  const [r] = reopen([drill({ id: "g", drillGrad: true, drillRight: ["2026-12-10"] })], ["전치사"]);
+  assert.equal(r.patch.drillReset, "2026-12-10");
+});
+
+test("재발: 패턴이 비어 있거나 새 카드가 없으면 아무것도 열지 않는다", () => {
+  const cards = [drill({ id: "g", drillGrad: true }), drill({ id: "e", pattern: "", drillGrad: true })];
+  assert.deepEqual(reopen(cards, [""]), []);
+  assert.deepEqual(reopen(cards, []), []);
+});
+
+test("재발 대상 패턴: 새로 추가되는 드릴 항목에서만 뽑는다", () => {
+  const items = [
+    { category: "drill", pattern: "전치사", dupId: "" },
+    { category: "drill", pattern: "관사", dupId: "old" },
+    { category: "note", pattern: "시제", dupId: "" },
+    { category: "drill", pattern: "전치사", dupId: "" },
+  ];
+  assert.deepEqual(app.call("newDrillPatterns", items), ["전치사"]);
+});
+
+test("갱신과 다시 열기가 같은 카드면 두 내용이 모두 화면에 남는다", () => {
+  const r = app.run(`return [...patchesById([{ id: "a", patch: { question: "새 질문" } }],
+    [{ id: "a", patch: { drillGrad: false, drillReset: "2026-12-09" } }, { id: "b", patch: { drillGrad: false } }])]`);
+  assert.deepEqual(r, [["a", { question: "새 질문", drillGrad: false, drillReset: "2026-12-09" }], ["b", { drillGrad: false }]]);
+});

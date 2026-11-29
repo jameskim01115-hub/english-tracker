@@ -1222,6 +1222,18 @@ Patrick 이 하루 1개 오픽 연습 노트(질문 1~2개, 답 60단어 안팎)
 - **알려진 한계**: 정답이 리듬 줄만 올 때 평문을 되살리면 `YouTube`→`youTube`, `BGC`→`bgc` 처럼 대문자가 풀린다 (`plainFromRhythm`). 화면은 리듬을 그리므로 안 보이고 검색·목록에만 영향.
 - **시험 방법**: 노트를 파일로 두고 `index.html` 의 스크립트를 node `vm` 에 올려 `parseReviewNote()` 결과를 옛 파일과 diff 한다 (기존 형식 회귀 확인). 카드 모양은 `exprCard()` 의 `innerHTML` 을 뽑아 `<style>` 과 함께 헤드리스 크롬으로 스크린샷.
 
+## 🎯 실수 드릴 (2026-11-29)
+
+반복 실수 카드만 따로 훈련한다. 시험: `node --test tests/drill.test.mjs`.
+
+- 구분: `category: "drill"` + `pattern`(제목의 「—」 앞부분). **필드가 없으면 복습 노트** — 기존 카드에 쓰지 않는다.
+- 화면별 필터(전체 / 복습 노트 / 실수 드릴)는 저장하지 않고 기본은 복습 노트. 드릴 카드가 없으면 숨는다.
+- 저장 모양은 `studied: true` · `stage: 5` · `nextReview: GRADUATED` (옛 버전 화면의 큐에 안 섞이게).
+  **새 코드에서 학습 상태를 읽는 곳은 `noteCards()` 나 `isDrill()` 로 먼저 가른다.**
+- 기록은 `drillRight`·`drillWrong` 날짜 목록이고 저장은 `arrayUnion` 만 쓴다. 같은 날 틀림이 이긴다.
+- 졸업: 서로 다른 날 3번 연속 맞힘, 또는 수동(`drillGrad`). 틀리면 풀린다. 취소하면 `drillReset` 다음 날부터 센다.
+- 「틀린 문장」은 일반 카드 화면에 보이지 않는다(드릴 게임에서만 — 2단계).
+
 ## 게임 탭
 
 `GAME_LEN = 10`문항. 표현마다 가능한 유형 중 하나를 뽑는다 (`buildRound`).

@@ -649,6 +649,12 @@
     cursor: pointer; font-family: inherit; white-space: nowrap;
   }
   .filters button.on { background: rgba(255,92,92,.14); border-color: rgba(255,92,92,.35); color: var(--accent); }
+  .filters[hidden] { display: none; }
+  .filters button b { font-weight: 600; font-variant-numeric: tabular-nums; margin-left: 4px; }
+  #drillBar { flex-wrap: wrap; }
+  .filters.ab-scope { justify-content: center; margin-bottom: 8px; }
+  .imp-opic[hidden] { display: none; }
+  .imp-pat { font-size: 12px; font-weight: 700; color: var(--sub); margin-bottom: 3px; }
   .more-btn {
     width: 100%; background: var(--card2); color: var(--sub); border: 1px solid var(--line);
     border-radius: 12px; padding: 11px; font-size: 13px; font-weight: 700;
@@ -997,11 +1003,13 @@
     </div>
     <button class="more-btn" id="abGo" style="margin:0 0 12px">
       🎧 귀로 복습 — 듣기·쉐도잉 오디오북</button>
+    <div class="filters" id="scopeReview" hidden></div>
     <div id="dueList"><div class="loading">불러오는 중…</div></div>
   </section>
 
   <!-- ══════════ TAB: 게임 ══════════ -->
   <section class="panel" id="p-game">
+    <div class="filters" id="scopeGame" hidden></div>
     <div id="gameBox"></div>
   </section>
 
@@ -1050,6 +1058,8 @@
       💬 회화 복습 노트 가져오기</button>
     <button class="more-btn" id="editBtn" style="margin:0 0 12px">
       ✏️ 카드 수정 — 키워드로 찾기</button>
+    <div class="filters" id="scopeLib" hidden></div>
+    <div class="filters" id="drillBar" hidden></div>
     <div class="filters" id="filters"></div>
     <div id="bankList"></div>
 
@@ -1156,6 +1166,10 @@
     <h3>회화 복습 노트 가져오기</h3>
     <div id="impStep1">
       <p class="imp-help">회화 복습 노트를 <b>통째로</b> 붙여넣으세요 (ChatGPT·Claude 어느 쪽이든 됩니다). 항목별로 나눠 카드로 만듭니다.</p>
+      <div class="filters" id="impCat">
+        <button type="button" data-c="note" class="on">복습 노트</button>
+        <button type="button" data-c="drill">실수 드릴</button>
+      </div>
       <textarea id="impText" rows="7" placeholder="🇺🇸 English Conversation Review&#10;Date: …&#10;1.1 …&#10;오늘의 질문 / Patrick's Original Answer / Natural Corrected Answer …"></textarea>
       <div class="row">
         <button class="m-cancel" id="impCancel">취소</button>
@@ -1197,6 +1211,7 @@
     <button class="ab-main" id="abPlay" title="일시정지 / 재생">⏸</button>
     <button id="abSkip" title="다음 표현">⏭</button>
   </div>
+  <div class="filters ab-scope" id="scopeAb" hidden></div>
   <div class="ab-cats" id="abCats"></div>
   <div class="ab-opts">
     <div class="ab-seg" id="abMode">
@@ -1250,7 +1265,7 @@ const COL_DEL = "english_deleted";
 // 배포할 때마다 바꾼다. 실행 중인 페이지가 최신인지 판별하는 유일한 근거다.
 // GitHub Pages가 max-age=600을 보내고 iOS Safari는 그보다 더 오래 들고 있어서,
 // "고쳤는데 왜 그대로냐"가 반복됐다. 이 값으로 감지해 새로고침을 띄운다.
-const BUILD = "2026-11-23-03";
+const BUILD = "2026-11-29-01";
 
 // Supertonic 3 TTS 릴레이 (Hostinger VPS). iOS Safari가 프리미엄 음성을 웹에 주지 않아
 // 아이폰에서 기계음밖에 못 쓰던 문제를 서버 생성 mp3로 해결한다. 실패하면 기기 음성으로 폴백.
@@ -1604,6 +1619,127 @@ function isReview(e) { return e.source === SRC_REVIEW; }
 const TRACK_OPIC = "opic";
 function isOpic(e) { return isReview(e) && e.track === TRACK_OPIC; }
 
+// ═══════════════ 🎯 실수 드릴 (2026-11-29 Patrick 요청) ═══════════════
+// 반복 실수 카드만 따로 훈련한다. 소스는 회화 교정 그대로고 `category` 필드만 다르다.
+// **`category` 가 없으면 「복습 노트」다** — 기존 카드에는 아무것도 쓰지 않는다.
+// 드릴 카드는 복습 주기 밖이고, 맞힘·틀림 기록(`drillRight`·`drillWrong`)으로만 졸업한다.
+// 저장 모양은 「졸업한 카드」(studied·stage 끝·nextReview GRADUATED)다 — 새로고침 안 한 옛 버전 화면의
+// 배울 표현·복습·말하기 큐에 섞이지 않게 하려는 것. 새 코드는 `isDrill()` 로 먼저 가른다.
+const CAT_NOTE = "note";
+const CAT_DRILL = "drill";
+const DRILL_STREAK = 3;               // 서로 다른 날 연속 정답 횟수
+const DRILL_NO_PATTERN = "기타";
+const SCOPES = [
+  { k: "all", label: "전체" },
+  { k: CAT_NOTE, label: "복습 노트" },
+  { k: CAT_DRILL, label: "실수 드릴" },
+];
+function isDrill(e) { return e.category === CAT_DRILL; }
+// 「번호. 패턴명 — 소제목」의 앞부분. 하이픈은 양옆에 공백이 있을 때만 구분자다.
+function patternOf(title) {
+  const m = String(title || "").match(/^(.+?)(?:\s*[—–]\s*|\s+-\s+)/);
+  return m ? m[1].trim() : "";
+}
+// 맞힌 날(`drillRight`)·틀린 날(`drillWrong`) 두 목록이다. **같은 날 양쪽에 있으면 틀림**.
+// 저장은 `arrayUnion` 덧붙이기만 한다 — 배열을 통째로 덮어쓰면 다른 기기의 기록이 지워진다.
+// `drillReset`(졸업을 취소한 날)까지의 기록은 연속 횟수에서 뺀다.
+function drillStreak(e) {
+  const wrong = new Set(e.drillWrong || []);
+  const days = [...new Set([...(e.drillRight || []), ...wrong])]
+    .filter(d => d > (e.drillReset || "")).sort();
+  let n = 0;
+  for (let i = days.length - 1; i >= 0 && !wrong.has(days[i]); i--) n++;
+  return n;
+}
+function isDrillGraduated(e) { return e.drillGrad === true || drillStreak(e) >= DRILL_STREAK; }
+function drillAnsweredOn(e, date) {
+  return (e.drillRight || []).includes(date) || (e.drillWrong || []).includes(date);
+}
+// 화면(메모리)에 반영할 새 값.
+function drillRecordPatch(e, ok, date) {
+  const key = ok ? "drillRight" : "drillWrong";
+  const list = [...new Set([...(e[key] || []), date])].sort();
+  return ok ? { [key]: list } : { [key]: list, drillGrad: false };   // 틀리면 수동 졸업도 풀린다
+}
+// DB 에 쓸 값.
+function drillWritePatch(ok, date) {
+  const add = firebase.firestore.FieldValue.arrayUnion(date);
+  return ok ? { drillRight: add } : { drillWrong: add, drillGrad: false };
+}
+function drillGradPatch(on, date) {
+  return on ? { drillGrad: true } : { drillGrad: false, drillReset: date };
+}
+// 패턴별 「n장 중 m장 졸업」. 카드가 들어온 순서를 지킨다.
+function patternProgress(list) {
+  const rows = new Map();
+  for (const e of list) {
+    const pattern = e.pattern || DRILL_NO_PATTERN;
+    const r = rows.get(pattern) || { pattern, total: 0, grad: 0 };
+    rows.set(pattern, { pattern, total: r.total + 1, grad: r.grad + (isDrillGraduated(e) ? 1 : 0) });
+  }
+  return [...rows.values()];
+}
+// 복습 주기를 쓰는 화면·통계는 전부 이것을 읽는다.
+function noteCards() { return expressions.filter(e => !isDrill(e)); }
+// 오늘 풀 드릴: 졸업 전이고 오늘 아직 답하지 않은 것.
+function drillQueue() {
+  return expressions.filter(e => isDrill(e) && !isDrillGraduated(e)
+      && !drillAnsweredOn(e, today))
+    .sort((a, b) => (a.learnedDate || "") < (b.learnedDate || "") ? -1 : 1);
+}
+// 화면별 필터. 저장하지 않는다 — 앱을 열면 언제나 「복습 노트」라 기존 흐름이 그대로다.
+let scopeState = { review: CAT_NOTE, game: CAT_NOTE, lib: CAT_NOTE, ab: CAT_NOTE };
+let drillPattern = "";       // 표현 탭에서 고른 패턴 (빈 값 = 전부)
+let drillShowGrad = false;   // 표현 탭에서 졸업 드릴 보기
+function hasDrill() { return expressions.some(isDrill); }
+// 드릴 카드가 하나도 없으면 필터를 숨기고 복습 노트만 보여준다.
+function scopeOf(key) { return hasDrill() ? scopeState[key] : CAT_NOTE; }
+function inScope(e, scope) { return scope === "all" || isDrill(e) === (scope === CAT_DRILL); }
+function paintScope(boxId, key, onChange) {
+  const box = document.getElementById(boxId);
+  if (!box) return;
+  box.hidden = !hasDrill();
+  box.innerHTML = SCOPES.map(s =>
+    `<button data-s="${s.k}" class="${scopeOf(key) === s.k ? "on" : ""}">${s.label}</button>`).join("");
+  box.querySelectorAll("button").forEach(b => b.addEventListener("click", () => {
+    scopeState = { ...scopeState, [key]: b.dataset.s };
+    onChange();
+  }));
+}
+function paintScopes() {
+  paintScope("scopeReview", "review", () => { paintScopes(); renderDue(); });
+  paintScope("scopeGame", "game", () => { paintScopes(); renderGameStart(); });
+  paintScope("scopeLib", "lib", () => { bankShown = 30; paintScopes(); renderBank(); });
+  const g = document.getElementById("scopeGame");
+  if (g && game) g.hidden = true;          // 게임 도중에는 범위를 바꾸지 않는다
+}
+// 기록·졸업을 저장한다. 메모리는 새 객체로 바꾼다.
+async function saveDrill(id, local, write = local) {
+  expressions = expressions.map(x => x.id === id ? { ...x, ...local } : x);
+  saveCache();
+  await saveExpr(id, write);
+}
+async function drillAnswer(e, ok, card) {
+  if (!canWrite()) return;
+  const patch = drillRecordPatch(e, ok, today);
+  const after = { ...e, ...patch };
+  haptic(ok ? 40 : 25);
+  const saving = saveDrill(e.id, patch, drillWritePatch(ok, today));
+  fadeOut(card, rerenderActive);
+  toast(isDrillGraduated(after) ? "졸업 — 이 실수는 목록에서 빠집니다"
+    : !ok ? "틀림 기록 — 연속 0"
+    : after.drillReset === today ? "기록했습니다 — 졸업을 취소한 날이라 연속은 내일부터 셉니다"
+    : `연속 ${drillStreak(after)}/${DRILL_STREAK}`);
+  await saving;
+}
+async function drillSetGrad(e, on) {
+  if (!canWrite()) return;
+  const saving = saveDrill(e.id, drillGradPatch(on, today));
+  rerenderActive();
+  toast(on ? "졸업 처리했습니다" : "졸업을 취소했습니다 — 내일 정답부터 셉니다");
+  await saving;
+}
+
 // ═══════════════ 응용(재사용) 훈련 ═══════════════
 // 같은 표현을 **다른 상황에서 새 문장으로** 한 번 더 꺼내 쓰는 연습 (2026-09-09 추가).
 // 복습(SRS)이 같은 문장을 그대로 인출하는 것이라면, 이쪽은 문장을 새로 만드는 쪽이다.
@@ -1747,6 +1883,7 @@ function sameKo(a, b) {
 function srcOf(e) {
   if (e.source === "hermes-wanted") return { cls: "wanted", label: "막힌 표현" };
   if (e.source === "hermes-delivered") return { cls: "delivered", label: "봇 배달" };
+  if (isDrill(e)) return { cls: "review", label: "실수 드릴" };
   if (isOpic(e)) return { cls: "review", label: "오픽" };
   if (isReview(e)) return { cls: "review", label: "회화 교정" };
   if (isWork(e)) return { cls: "manual", label: "업무 회의" };
@@ -2425,11 +2562,19 @@ function abResetPlayback() {
 // 나머지 분류는 미학습 먼저 → nextReview 오름차순 → learnedDate 최신순(졸업은 nextReview 가 전부 같아 최신순이 된다).
 // 복습 탭과 달리 **DAILY_CAP 으로 자르지 않는다** — 듣기는 복습 단계를 건드리지 않아 하루 부담이라는 개념이 없다.
 // (대신 한 번에 들을 개수 상한 `abCap` 은 있다 — 340개 × 10회는 몇 시간이다.)
+// 드릴 카드는 복습 단계가 없어 「전체·졸업·최근 7일」에만 걸린다.
+function abMatch(def, e) {
+  if (!isDrill(e)) return def.match(e);
+  if (def.id === "grad") return isDrillGraduated(e);
+  return (def.id === "all" || def.id === "recent") && def.match(e);
+}
 function abPool(cat) {
   const def = AB_CATS.find(c => c.id === cat) || AB_CATS[0];
+  const scope = scopeOf("ab");
   const list = def.id === "today"
-    ? [...dueItems(), ...newItems()]
-    : expressions.filter(e => def.match(e)).sort((a, b) =>
+    ? [...(scope === CAT_DRILL ? [] : [...dueItems(), ...newItems()]),
+       ...(scope === CAT_NOTE ? [] : expressions.filter(e => isDrill(e) && !isDrillGraduated(e)))]
+    : expressions.filter(e => inScope(e, scope) && abMatch(def, e)).sort((a, b) =>
         (isStudied(a) ? 1 : 0) - (isStudied(b) ? 1 : 0)
         || ((a.nextReview || "") < (b.nextReview || "") ? -1 : (a.nextReview || "") > (b.nextReview || "") ? 1 : 0)
         || ((a.learnedDate || "") < (b.learnedDate || "") ? 1 : -1));
@@ -2626,6 +2771,10 @@ async function abSetCat(id) {
 function abPaintCats() {
   const box = document.getElementById("abCats");
   if (!box) return;
+  paintScope("scopeAb", "ab", () => {
+    if (!abPool(abCat).length) abCat = "today";     // 새 범위에 없는 분류면 기본으로
+    abRebuild();
+  });
   const rows = AB_CATS.map(c => ({ c, n: c.needsAll && !allLoaded ? null : abPool(c.id).length }))
     .filter(x => x.c.id === "today" || x.c.id === abCat || (x.n !== null && x.n > 0));
   box.innerHTML = rows.map(x =>
@@ -2776,7 +2925,7 @@ function abPaint() {
   const st = ab.steps[ab.s];
   abMediaMeta(e);
   posEl.textContent = `${ab.i + 1} / ${ab.items.length}`;
-  document.getElementById("abSrc").textContent = isStudied(e) ? "복습 예정" : "배울 표현";
+  document.getElementById("abSrc").textContent = isDrill(e) ? "실수 드릴" : isStudied(e) ? "복습 예정" : "배울 표현";
   const enEl = document.getElementById("abEn"), koEl = document.getElementById("abKo");
   enEl.innerHTML = e.rhythm ? rhythmHtml(e.rhythm) : esc(e.expression);
   const ko = koTextOf(e);
@@ -3207,12 +3356,14 @@ async function loadExpressions() {
   //    졸업은 nextReview 가 9999 라 이 조건에서 빠진다.
   // ② 최근 것 — 오늘·이번 주 화면용
   // 둘 다 단일 필드 정렬이라 복합 색인이 필요 없다 (콘솔 작업 불필요).
-  const [dueSnap, recentSnap] = await Promise.all([
+  // ③ 실수 드릴 — 복습 일정이 없어 위 두 조건에 안 걸리는 오래된 카드가 있어 따로 읽는다.
+  const [dueSnap, recentSnap, drillSnap] = await Promise.all([
     db.collection(COL_EXPR).where("nextReview", "<=", addDays(today, HORIZON_DAYS))
       .orderBy("nextReview").limit(400).get(),
     db.collection(COL_EXPR).orderBy("learnedDate", "desc").limit(RECENT_LIMIT).get(),
+    db.collection(COL_EXPR).where("category", "==", CAT_DRILL).get(),
   ]);
-  expressions = mergeDocs(dueSnap, recentSnap);
+  expressions = mergeDocs(dueSnap, recentSnap, drillSnap);
   allLoaded = false;
 }
 
@@ -3438,9 +3589,9 @@ function renderCalendar() {
   // 누적은 전체를 읽은 뒤에만 정확하다. 그전엔 「표현」 탭에서 확인하도록 안내한다.
   const tot = document.getElementById("stTotal");
   if (tot) {
-    tot.textContent = allLoaded ? expressions.length : "—";
-    document.getElementById("stStudied").textContent = allLoaded ? expressions.filter(isStudied).length : "—";
-    document.getElementById("stGrad").textContent = allLoaded ? expressions.filter(isGraduated).length : "—";
+    tot.textContent = allLoaded ? noteCards().length : "—";
+    document.getElementById("stStudied").textContent = allLoaded ? noteCards().filter(isStudied).length : "—";
+    document.getElementById("stGrad").textContent = allLoaded ? noteCards().filter(isGraduated).length : "—";
   }
 }
 document.getElementById("calToggle").onclick = () => {
@@ -3608,6 +3759,7 @@ function exprCard(e, mode, dir) {
   let html = `
     <div class="fc-top">
       <span class="badge ${src.cls}">${src.label}</span>
+      ${isDrill(e) ? `<span class="badge slot">${esc(e.pattern || DRILL_NO_PATTERN)}</span>` : ""}
       ${slot ? `<span class="badge slot">${esc(slot)}</span>` : ""}
       ${nUse ? `<span class="badge use">응용 ${nUse}개</span>` : ""}
       <span class="badge date">${esc(relDate(e.learnedDate))}</span>
@@ -3659,8 +3811,8 @@ function exprCard(e, mode, dir) {
         ${spkBtn(e.expression)}
       </div>`}
       ${mode === "new" && koTextOf(e) ? `<div class="ans-ko">${esc(koTextOf(e))}</div>` : ""}
-      <div class="tap-hint">${mode === "review" || mode === "practice"
-        ? "탭해서 뜻 확인 → 소리 내어 3번 말하기"
+      <div class="tap-hint">${mode === "review" || mode === "practice" || mode === "drill"
+        ?"탭해서 뜻 확인 → 소리 내어 3번 말하기"
         : "탭해서 자세히 보기"}</div>
       <div class="back">`;
   }
@@ -3758,13 +3910,23 @@ function exprCard(e, mode, dir) {
     const d = daysBetween(today, e.nextReview || today);
     nextTxt = d <= 0 ? "오늘 복습" : `${d}일 뒤 (${e.nextReview})`;
   }
-  html += `<div class="blk"><div class="blk-l">진도</div>
-    <div class="prog-row"><div class="stage-dots">${dots}</div>
-    <div class="prog-next">${esc(nextTxt)}</div></div></div>`;
+  if (isDrill(e)) {
+    const grad = isDrillGraduated(e);
+    const streak = Math.min(drillStreak(e), DRILL_STREAK);
+    const dDots = Array.from({ length: DRILL_STREAK },
+      (_, i) => `<i class="${grad || i < streak ? "on" : ""}"></i>`).join("");
+    html += `<div class="blk"><div class="blk-l">진도</div>
+      <div class="prog-row"><div class="stage-dots">${dDots}</div>
+      <div class="prog-next">${grad ? "졸업" : `서로 다른 날 연속 ${streak}/${DRILL_STREAK}`}</div></div></div>`;
+  } else {
+    html += `<div class="blk"><div class="blk-l">진도</div>
+      <div class="prog-row"><div class="stage-dots">${dots}</div>
+      <div class="prog-next">${esc(nextTxt)}</div></div></div>`;
+  }
 
   // 5-2. 응용 — 학습을 시작한 카드에만 나온다. 아직 안 배운 표현은 응용할 것이 없다.
   // 연습 모드(practice)는 기록을 일절 건드리지 않는 것이 규칙이라 여기서도 뺀다.
-  if ((mode === "review" || mode === "browse") && isStudied(e)) {
+  if ((mode === "review" || mode === "browse") && isStudied(e) && !isDrill(e)) {
     const uc = usedOf(e);
     const uDots = Array.from({ length: USE_TARGET },
       (_, i) => `<i class="${i < uc ? "on" : ""}"></i>`).join("");
@@ -3793,13 +3955,19 @@ function exprCard(e, mode, dir) {
       <button class="btn-hard">애매<small>짧게 다시</small></button>
       <button class="btn-good">알아<small>다음 단계</small></button>
     </div>`;
+  } else if (mode === "drill") {
+    html += `<div class="fc-btns">
+      <button class="btn-again btn-drill-no">틀림<small>연속 0</small></button>
+      <button class="btn-good btn-drill-ok">맞힘<small>연속 +1</small></button>
+    </div>`;
   } else if (mode === "new") {
     html += `<button class="btn-study">✓ 학습 완료 — 복습 주기에 넣기</button>`;
   } else if (mode === "practice") {
     /* 연습 모드는 액션 없음 — 기록을 건드리지 않는다 */
   } else if (mode === "browse") {
     // 목록에서도 바로 복습에 넣을 수 있어야 한다 — 오늘 탭으로 돌아갈 이유가 없다.
-    if (!isStudied(e)) html += `<button class="btn-study">✓ 학습 완료 — 복습 주기에 넣기</button>`;
+    if (isDrill(e)) html += `<button class="btn-reopen btn-drill-grad" data-on="${isDrillGraduated(e) ? "0" : "1"}">${isDrillGraduated(e) ? "졸업 취소" : "졸업 처리"}</button>`;
+    else if (!isStudied(e)) html += `<button class="btn-study">✓ 학습 완료 — 복습 주기에 넣기</button>`;
     else if (isGraduated(e)) html += `<button class="btn-reopen">↺ 복습 큐에 다시 넣기</button>`;
     // 「영어와 뜻이 1:1로 안 맞는 카드를 직접 고치고 싶다」(2026-09-28 Patrick).
     // 삭제 위에 둔다 — 고치는 게 주 동작이고 삭제는 그 아래 작은 보조 링크다.
@@ -3956,8 +4124,16 @@ function exprCard(e, mode, dir) {
       toast("삭제 실패 — 연결을 확인해주세요");
     }
   });
-  const btnReopen = card.querySelector(".btn-reopen");
-  if (btnReopen) btnReopen.addEventListener("click", async ev => {
+  ["ok", "no"].forEach(k => {
+    const b = card.querySelector(".btn-drill-" + k);
+    if (b) b.addEventListener("click", ev => { ev.stopPropagation(); drillAnswer(e, k === "ok", card); });
+  });
+  const btnGrad = card.querySelector(".btn-drill-grad");
+  if (btnGrad) btnGrad.addEventListener("click", ev => {
+    ev.stopPropagation(); drillSetGrad(e, btnGrad.dataset.on === "1");
+  });
+  const btnReopen = card.querySelector(".btn-reopen:not(.btn-drill-grad)");
+  if (btnReopen)btnReopen.addEventListener("click", async ev => {
     ev.stopPropagation();
     e.stage = 0; e.nextReview = addDays(today, 1);
     await saveExpr(e.id, { stage: 0, nextReview: e.nextReview });
@@ -3965,6 +4141,7 @@ function exprCard(e, mode, dir) {
     rerenderActive();
   });
   ["again", "hard", "good"].forEach(k => {
+    if (mode === "drill") return;          // 드릴 버튼은 모양만 같이 쓴다
     const b = card.querySelector(".btn-" + k);
     if (b) b.addEventListener("click", ev => { ev.stopPropagation(); grade(e, k, card); });
   });
@@ -3979,7 +4156,7 @@ function fadeOut(card, after) {
 
 // ═══════════════ 배울 표현 (아직 학습 체크 안 한 것) ═══════════════
 function newItems() {
-  return expressions
+  return noteCards()
     .filter(e => !isStudied(e))
     .sort((a, b) => (a.learnedDate || "") < (b.learnedDate || "") ? 1 : -1);
 }
@@ -4074,7 +4251,7 @@ document.getElementById("clearOld").addEventListener("click", async () => {
 
 // ═══════════════ 복습 큐 ═══════════════
 function dueItems() {
-  return expressions
+  return noteCards()
     .filter(e => isStudied(e) && !isGraduated(e) && e.nextReview && e.nextReview <= today)
     .sort((a, b) => (a.nextReview < b.nextReview ? -1 : 1));
 }
@@ -4111,7 +4288,7 @@ function planRebalance() {
 
   // 오늘 이후 날짜별 예약 수
   const load = {};
-  expressions
+  noteCards()
     .filter(e => isStudied(e) && !isGraduated(e) && e.nextReview && e.nextReview > today)
     .forEach(e => { load[e.nextReview] = (load[e.nextReview] || 0) + 1; });
 
@@ -4178,7 +4355,7 @@ const NEW_CAP_MAX = 3;
 // 1개만 됐다(2026-09-16 Patrick 「3개가 안 된다」). 몫은 **배울 표현을 복습으로 넘기는 개수**다.
 // 직접 추가한 표현이 늘린 복습 부하는 다음 날부터 `dueItems()` 로 `newCapToday()` 에 반영된다.
 function studiedToday() {
-  return expressions.filter(e => e.studiedAt === today && e.source !== "manual").length;
+  return noteCards().filter(e => e.studiedAt === today && e.source !== "manual").length;
 }
 function newCapToday() {
   const due = dueItems().length;
@@ -4235,12 +4412,20 @@ async function balanceReviews() {
   }
 }
 function renderDue() {
-  const due = dueItems();
+  const scope = scopeOf("review");
+  const due = scope === CAT_DRILL ? [] : dueItems();
+  const drills = scope === CAT_NOTE ? [] : drillQueue();
   const box = document.getElementById("dueList");
-  document.getElementById("dueCount").textContent = !due.length ? ""
+  const dueTxt = !due.length ? ""
     : due.length > DAILY_CAP ? `${due.length}개 중 오늘 ${DAILY_CAP}개`
     : `${due.length}개 대기 중`;
-  if (!due.length) {
+  document.getElementById("dueCount").textContent =
+    [dueTxt, drills.length ? `드릴 ${drills.length}개` : ""].filter(Boolean).join(" · ");
+  if (scope === CAT_DRILL && !drills.length) {
+    box.innerHTML = `<div class="empty"><b>오늘 풀 실수 드릴이 없습니다.</b><br>졸업한 카드는 「표현」 탭에서 볼 수 있습니다.</div>`;
+    return;
+  }
+  if (!due.length && !drills.length) {
     const n = newItems().length;
     box.innerHTML = `<div class="empty"><b>오늘 복습할 표현이 없습니다.</b><br>` +
       (n ? `「오늘」 탭에 배울 표현 ${n}개가 기다립니다.` : `깨끗하게 끝!`) + `</div>
@@ -4255,10 +4440,11 @@ function renderDue() {
     box.insertAdjacentHTML("beforeend",
       `<div class="empty" style="margin-top:4px">나머지 ${due.length - DAILY_CAP}개는 다음 날로 나눠 배치됩니다.</div>`);
   }
+  drills.forEach(e => box.appendChild(exprCard(e, "drill", revDir)));
 }
 // 복습 큐가 비었을 때의 자유 연습. 카드만 넘겨보고 복습 일정은 건드리지 않는다.
 function renderPractice() {
-  const items = pickWeighted(expressions.filter(e => promptFor(e).ok), 20);
+  const items = pickWeighted(noteCards().filter(e => promptFor(e).ok), 20);
   const box = document.getElementById("dueList");
   box.innerHTML = `<div class="empty" style="margin-bottom:10px">
     연습 모드 — 단계·복습일은 바뀌지 않습니다.</div>`;
@@ -4326,7 +4512,7 @@ function weakExample(why, re) {
   return t.length > 70 ? t.slice(0, 68) + "…" : t;
 }
 function renderWeak() {
-  const cards = expressions.filter(e => isReview(e) && e.why);
+  const cards = noteCards().filter(e => isReview(e) && e.why);
   const sub = document.getElementById("weakSub");
   const box = document.getElementById("weakBox");
   if (cards.length < 5) {
@@ -4352,18 +4538,19 @@ function renderWeak() {
 }
 
 function renderDist() {
+  const cards = noteCards();           // 드릴 카드는 복습 단계가 없어 통계에서 뺀다
   const rows = [
     // INTERVALS 에서 파생한다 — 단계 수를 바꿀 때 이 목록을 같이 고치는 걸 잊으면
     // 마지막 단계가 화면에서 통째로 사라진다 (2026-08-28 6→5 전환에서 실제로 밟을 뻔했다).
-    ["미학습", expressions.filter(e => !isStudied(e)).length],
+    ["미학습", cards.filter(e => !isStudied(e)).length],
     ...INTERVALS.map((_, i) => [
       `${i + 1}단계`,
-      expressions.filter(e => isStudied(e) && !isGraduated(e) && (e.stage || 0) === i).length,
+      cards.filter(e => isStudied(e) && !isGraduated(e) && (e.stage || 0) === i).length,
     ]),
-    ["졸업", expressions.filter(e => isGraduated(e) && !isWork(e)).length],
+    ["졸업", cards.filter(e => isGraduated(e) && !isWork(e)).length],
   ];
   const max = Math.max(1, ...rows.map(r => r[1]));
-  document.getElementById("distTotal").textContent = `총 ${expressions.length}개`;
+  document.getElementById("distTotal").textContent = `총 ${cards.length}개`;
   document.getElementById("dist").innerHTML = rows.map(([lb, n]) => `
     <div class="dist-row">
       <div class="lb">${lb}</div>
@@ -4393,12 +4580,12 @@ function missOf(e) {
 // 동작이 깨지진 않고 출제 분포만 평평해지는 종류의 어긋남이라 조용해서 못 볼 뻔했다 —
 // 단계 수를 바꿀 때 같이 고쳐야 하는 곳이 여기라는 걸 상수로 못 박아 둔다.
 function weightOf(e) {
-  if (isGraduated(e)) return 0.2;
+  if (!isDrill(e) && isGraduated(e)) return 0.2;
   const n = INTERVALS.length;
   const wrong = missOf(e);
-  const stage = Math.min(e.stage || 0, n - 1);
+  const stage = isDrill(e) ? 0 : Math.min(e.stage || 0, n - 1);   // 드릴은 복습 단계가 없다
   let w = (1 + wrong * 3) * ((n - stage) / n + 0.3);
-  if (!isStudied(e)) w *= 2.5;
+  if (!isDrill(e) && !isStudied(e)) w *= 2.5;
   return w;
 }
 // 핵심 표현 빈칸 — 게임의 `cloze` 는 **예문 안에 표현이 통째로 들어 있어야** 성립한다.
@@ -4534,12 +4721,16 @@ const KIND_LABEL = {
   cloze: "빈칸 채우기", order: "문장 조립", kcloze: "핵심 표현 빈칸",
 };
 
-function gamePool() { return expressions.filter(playable); }
+function gamePool() {
+  const scope = scopeOf("game");
+  return expressions.filter(e => inScope(e, scope) && !(isDrill(e) && isDrillGraduated(e)) && playable(e));
+}
 
 function renderGameStart() {
   const pool = gamePool();
   const best = parseInt(localStorage.getItem("et_best") || "0", 10);
-  const weak = expressions.filter(e => missOf(e) > 0)
+  paintScopes();
+  const weak = expressions.filter(e => inScope(e, scopeOf("game")) && missOf(e) > 0)
     .sort((a, b) => missOf(b) - missOf(a)).slice(0, 5);
   const box = document.getElementById("gameBox");
   box.innerHTML = `
@@ -4565,6 +4756,7 @@ function startGame() {
   const rounds = picks.map(e => buildRound(e, pool)).filter(Boolean);
   if (!rounds.length) { toast("출제할 표현이 부족합니다"); return; }
   game = { rounds, i: 0, score: 0, combo: 0, bestCombo: 0, misses: [], results: new Map() };
+  paintScopes();
   renderRound();
 }
 
@@ -4706,11 +4898,12 @@ async function endGame() {
   game.results.forEach((ok, id) => {
     const e = expressions.find(x => x.id === id);
     if (!e) return;
-    const patch = {};
+    const patch = isDrill(e) ? drillWritePatch(ok, today) : {};
+    if (isDrill(e)) Object.assign(e, drillRecordPatch(e, ok, today));
     if (ok) { e.right = (e.right || 0) + 1; patch.right = e.right; }
     else {
       e.missCount = missOf(e) + 1; patch.missCount = e.missCount;
-      if (isStudied(e) && !isGraduated(e) && (!e.nextReview || e.nextReview > today)) {
+      if (!isDrill(e) && isStudied(e) && !isGraduated(e) && (!e.nextReview || e.nextReview > today)) {
         e.nextReview = addDays(today, 1);
         patch.nextReview = e.nextReview;
       }
@@ -4735,7 +4928,8 @@ async function endGame() {
       : `<div class="empty" style="margin-top:14px"><b>전부 맞혔습니다.</b></div>`}`;
   document.getElementById("gAgain").onclick = startGame;
   game = null;
-  renderDue(); renderDist(); updateDots();
+  paintScopes();
+  renderDue(); renderDist(); renderBank(); updateDots(); saveCache();
   if (writes) {
     try { await batch.commit(); }
     catch (err) { console.error(err); toast("게임 기록 저장 실패"); }
@@ -4762,20 +4956,52 @@ function renderFilters() {
     b.onclick = () => { bankFilter = b.dataset.f; bankShown = 30; renderFilters(); renderBank(); };
   });
 }
+// 표현 탭의 1차 범위. 졸업한 드릴은 기본으로 숨기고, 패턴은 드릴 범위에서만 고른다.
+function bankBase() {
+  const scope = scopeOf("lib");
+  return expressions.filter(e => inScope(e, scope)
+    && !(isDrill(e) && !drillShowGrad && isDrillGraduated(e))
+    && !(scope === CAT_DRILL && drillPattern && (e.pattern || DRILL_NO_PATTERN) !== drillPattern));
+}
+// 패턴별 진행률 칩 + 졸업 보기. 드릴·전체 범위에서만 나온다.
+function paintDrillBar() {
+  const box = document.getElementById("drillBar");
+  if (!box) return;
+  const scope = scopeOf("lib");
+  box.hidden = scope === CAT_NOTE;
+  if (box.hidden) return;
+  const drills = expressions.filter(isDrill);
+  const grad = drills.filter(isDrillGraduated).length;
+  const patterns = scope === CAT_DRILL
+    ? [{ pattern: "", total: drills.length, grad }, ...patternProgress(drills)] : [];
+  box.innerHTML = patterns.map(r =>
+    `<button data-p="${esc(r.pattern)}" class="${drillPattern === r.pattern ? "on" : ""}">${esc(r.pattern || "모든 패턴")} <b>${r.grad}/${r.total} 졸업</b></button>`
+  ).join("") + `<button data-g="1" class="${drillShowGrad ? "on" : ""}">졸업 카드 보기 <b>${grad}</b></button>`;
+  box.querySelectorAll("button").forEach(b => b.addEventListener("click", () => {
+    if (b.dataset.g) drillShowGrad = !drillShowGrad;
+    else drillPattern = b.dataset.p;
+    bankShown = 30; renderBank();
+  }));
+}
 function renderBank() {
   const q = document.getElementById("bankSearch").value.trim().toLowerCase();
-  let items = expressions;
-  if (bankFilter === "wanted") items = items.filter(e => e.source === "hermes-wanted");
+  const scope = scopeOf("lib");
+  paintDrillBar();
+  document.getElementById("filters").hidden = scope === CAT_DRILL;   // 소스 필터는 드릴에 뜻이 없다
+  const base = bankBase();
+  let items = base;
+  if (scope === CAT_DRILL) { /* 패턴·졸업은 bankBase 가 이미 걸렀다 */ }
+  else if (bankFilter === "wanted") items = items.filter(e => e.source === "hermes-wanted");
   else if (bankFilter === "delivered") items = items.filter(e => e.source === "hermes-delivered");
   else if (bankFilter === "review") items = items.filter(isReview);
   else if (bankFilter === "opic") items = items.filter(isOpic);
   else if (bankFilter === "manual") items = items.filter(e => e.source === "manual");
   else if (bankFilter === "work") items = items.filter(isWork).sort((a, b) => (a.seq || 0) - (b.seq || 0));
-  else if (bankFilter === "new") items = items.filter(e => !isStudied(e));
+  else if (bankFilter === "new") items = items.filter(e => !isDrill(e) && !isStudied(e));
   // 학습을 시작했는데 아직 한 번도 다른 상황에 안 써본 것. 미학습은 제외한다 —
   // 그건 「응용을 안 한 것」이 아니라 아직 배우지도 않은 것이라 목록만 어지럽힌다.
-  else if (bankFilter === "unused") items = items.filter(e => isStudied(e) && !usedOf(e));
-  else if (bankFilter === "grad") items = items.filter(e => isGraduated(e) && !isWork(e));
+  else if (bankFilter === "unused") items = items.filter(e => !isDrill(e) && isStudied(e) && !usedOf(e));
+  else if (bankFilter === "grad") items = items.filter(e => isDrill(e) ? isDrillGraduated(e) : isGraduated(e) && !isWork(e));
   if (q) items = items.filter(e =>
     (e.expression || "").toLowerCase().includes(q) ||
     (e.meaning || "").toLowerCase().includes(q) ||
@@ -4784,7 +5010,8 @@ function renderBank() {
     (e.question || "").toLowerCase().includes(q) ||
     String(e.wrong || "").toLowerCase().includes(q));
 
-  document.getElementById("bankCount").textContent = `${items.length} / ${expressions.length}개`;
+  const total = expressions.filter(e => inScope(e, scope)).length;
+  document.getElementById("bankCount").textContent = `${items.length} / ${total}개`;
   const box = document.getElementById("bankList");
   box.innerHTML = "";
   if (!items.length) {
@@ -4839,6 +5066,7 @@ function updateDots() {
   dd.textContent = d > 99 ? "99+" : d; dd.classList.toggle("show", d > 0);
 }
 function rerenderActive() {
+  paintScopes();
   renderNew(); renderDue(); renderDist(); renderBank(); updateDots();
   saveCache();
 }
@@ -5152,9 +5380,10 @@ function parseReviewNote(text) {
   let date = "";
   // 머리글에 적힌 날짜를 읽는다 — `2026.08.21 (금)` 도, `… 복습 노트 — 2026.08.17` 도 받는다.
   // **앞 5줄로 범위를 좁힌다.** 본문에 섞인 숫자를 날짜로 오인하면 카드가 엉뚱한 날짜에 쌓인다.
+  // `2026년 11월 29일` 형식도 받는다 (2026-11-29, 실수 드릴 카드).
   const km = norm.split("\n").slice(0, 5).join("\n")
-    .match(/(\d{4})[.\-\/](\d{1,2})[.\-\/](\d{1,2})/);
-  if (km) date = `${km[1]}-${km[2].padStart(2, "0")}-${km[3].padStart(2, "0")}`;
+    .match(/(\d{4})(?:[.\-\/](\d{1,2})[.\-\/](\d{1,2})|\s*년\s*(\d{1,2})\s*월\s*(\d{1,2})\s*일)/);
+  if (km) date = `${km[1]}-${(km[2] || km[4]).padStart(2, "0")}-${(km[3] || km[5]).padStart(2, "0")}`;
   const dm = norm.match(/^\s*Date:\s*(.+)$/mi);
   if (dm) {
     const d = new Date(dm[1].trim());
@@ -5163,6 +5392,8 @@ function parseReviewNote(text) {
   if (!date) date = today;
   // 머리글(앞 5줄)에 「오픽」이 있으면 오픽 연습 노트다. 가져오기 화면의 체크 기본값으로만 쓴다.
   const opic = /오픽|opic/i.test(norm.split("\n").slice(0, 5).join("\n"));
+  // 머리글에 「실수 드릴」이 있으면 가져오기 화면의 카테고리 기본값으로 쓴다.
+  const drill = /실수\s*드릴/.test(norm.split("\n").slice(0, 5).join("\n"));
 
   const lines = norm.split("\n");
   const starts = [];
@@ -5342,6 +5573,7 @@ function parseReviewNote(text) {
 
     items.push({
       title: unbold(title),
+      pattern: patternOf(unbold(title)),
       // 질문도 정답과 똑같은 리듬 표기(**강세**·화살표·`/` 청크)로 온다 — `unbold()`가 아니라
       // `stripOuterBold()`를 써서 강세를 살린다. 예전엔 질문을 평문 취급해 볼드가 통째로
       // 사라졌다(렌더링도 rhythmHtml로 맞춤, 아래 카드 렌더 부분 참조) (2026-09-07).
@@ -5379,7 +5611,42 @@ function parseReviewNote(text) {
       learnedDate: date,
     });
   }
-  return { date, items, glued, opic };
+  return { date, items, glued, opic, drill };
+}
+
+// 가져온 항목 → 저장할 내용. **복습 노트 문서에는 드릴 필드를 만들지 않는다.**
+// 갱신 패치는 내용만 담는다 — 학습 진도·드릴 기록은 건드리지 않는다.
+function buildImportPatch(it, category, trackFields) {
+  return {
+    question: it.question, questionKo: it.questionKo,
+    ko: it.ko, wrong: it.wrong, why: it.why,
+    rhythm: it.rhythm, chunks: it.chunks,
+    // 노트에 「발음」 줄이 있으면 같이 담는다 (2026-08-21). 카드의 발음 블록이 이걸 쓴다 —
+    // 빠뜨리면 파서가 뽑아놓고도 화면에 안 나온다.
+    pron: it.pron || "",
+    variants: it.variants || "",
+    // 응용 훈련이 쓰는 문장들 (2026-09-09). 파서만 고치고 여기를 빠뜨리면
+    // 뽑아놓고도 저장이 안 돼 화면에 안 나온다 — `pron` 때 실제로 겪은 실수다.
+    useCases: it.useCases || "",
+    ...(category === CAT_DRILL ? { pattern: it.pattern || "" } : trackFields),
+  };
+}
+function buildImportDoc(it, category, trackFields) {
+  return {
+    expression: it.expression, meaning: "", context: "",
+    ...buildImportPatch(it, category, trackFields),
+    source: SRC_REVIEW, slot: "", learnedDate: it.learnedDate,
+    ...(category === CAT_DRILL
+      ? { category: CAT_DRILL, studied: true, stage: INTERVALS.length, nextReview: GRADUATED }
+      : { stage: 0, nextReview: addDays(today, INTERVALS[0]) }),
+  };
+}
+// 중복은 **같은 카테고리 안에서만** 본다 — 드릴 붙여넣기가 복습 카드를 덮어쓰면 안 된다.
+function findDupId(expression, category) {
+  const key = String(expression || "").trim().toLowerCase();
+  const hit = expressions.find(x => isDrill(x) === (category === CAT_DRILL)
+    && String(x.expression || "").trim().toLowerCase() === key);
+  return hit ? hit.id : "";
 }
 
 // ── 붙여넣을 때 굵은 글씨를 ** 로 되살린다 ──
@@ -5496,21 +5763,44 @@ document.getElementById("mExpr").addEventListener("paste", ev => {
 
 // 붙여넣은 노트를 새로고침 너머로 들고 가는 열쇠. 낡은 버전 경고 → 새로고침 시 쓴다.
 const IMP_DRAFT_KEY = "imp-draft";
+const IMP_DRAFT_CAT_KEY = "imp-draft-cat";   // 직접 고른 카테고리
 
 let impParsed = [];
 let impSkipped = 0;   // 주요 표현이 아니라 목록에서 뺀 개수
 const impBg = document.getElementById("impBg");
+// 가져오기 카테고리. 직접 고르기 전에는 노트 머리글을 따라간다.
+let impCat = CAT_NOTE;
+let impCatPicked = false;
+function paintImpCat() {
+  document.querySelectorAll("#impCat button").forEach(b =>
+    b.classList.toggle("on", b.dataset.c === impCat));
+}
+function impAutoCat() {
+  if (impCatPicked) return;
+  const head = document.getElementById("impText").value.split("\n").slice(0, 5).join("\n");
+  impCat = /실수\s*드릴/.test(head) ? CAT_DRILL : CAT_NOTE;
+  paintImpCat();
+}
+function impResetCat() { impCatPicked = false; impAutoCat(); }
+document.querySelectorAll("#impCat button").forEach(b => b.addEventListener("click", () => {
+  impCat = b.dataset.c; impCatPicked = true; paintImpCat();
+}));
+document.getElementById("impText").addEventListener("input", impAutoCat);
 function impShow(step2) {
   document.getElementById("impStep1").style.display = step2 ? "none" : "";
   document.getElementById("impStep2").style.display = step2 ? "" : "none";
 }
-document.getElementById("importBtn").onclick = () => { impShow(false); impBg.classList.add("show"); };
+document.getElementById("importBtn").onclick = () => { impResetCat(); impShow(false); impBg.classList.add("show"); };
 // 낡은 버전 경고로 새로고침했다면, 그때 붙여넣었던 노트를 되살려 다시 붙여넣지 않게 한다.
 try {
   const draft = localStorage.getItem(IMP_DRAFT_KEY);
   if (draft) {
     localStorage.removeItem(IMP_DRAFT_KEY);
     document.getElementById("impText").value = draft;
+    const dc = localStorage.getItem(IMP_DRAFT_CAT_KEY);
+    localStorage.removeItem(IMP_DRAFT_CAT_KEY);
+    if (dc) { impCat = dc; impCatPicked = true; paintImpCat(); }
+    else impAutoCat();
     impShow(false); impBg.classList.add("show");
     toast("새 버전으로 다시 열었습니다 — 노트를 그대로 복원했습니다");
   }
@@ -5530,7 +5820,7 @@ function pickSpeakCards() {
     const kept = spPicked.ids.map(id => byId.get(id)).filter(Boolean);
     if (kept.length) return kept;
   }
-  const pool = expressions.filter(e => isStudied(e) && !isGraduated(e) && plain(e.expression || ""));
+  const pool = noteCards().filter(e => isStudied(e) && !isGraduated(e) && plain(e.expression || ""));
   // 자주 틀린 것 먼저 → 덜 써본 것 → 낮은 단계. 문장보다 짧은 표현이 「써보기」에 맞아서 먼저 채운다.
   const rank = (a, b) => (missOf(b) - missOf(a)) || (usedOf(a) - usedOf(b)) || ((a.stage || 0) - (b.stage || 0));
   const phrases = pool.filter(e => !isFullSentence(e.expression)).sort(rank);
@@ -5610,6 +5900,7 @@ document.getElementById("spCopy").onclick = async () => {
 };
 document.getElementById("spImport").onclick = async () => {
   spBg.classList.remove("show");
+  impResetCat();
   impShow(false);
   impBg.classList.add("show");
   // 클립보드에 노트가 있으면 채워 둔다. 권한이 없거나 막히면 그냥 빈 칸으로 둔다.
@@ -5617,7 +5908,7 @@ document.getElementById("spImport").onclick = async () => {
     const box = document.getElementById("impText");
     if (!box.value.trim() && navigator.clipboard && navigator.clipboard.readText) {
       const t = await navigator.clipboard.readText();
-      if (t && t.length > 80) { box.value = t; toast("클립보드의 노트를 붙여넣었어요 — 확인 후 「읽어보기」"); }
+      if (t && t.length > 80) { box.value = t; impAutoCat(); toast("클립보드의 노트를 붙여넣었어요 — 확인 후 「읽어보기」"); }
     }
   } catch (err) { /* 권한 거부 — 직접 붙여넣으면 된다 */ }
 };
@@ -5647,6 +5938,7 @@ document.getElementById("impParse").onclick = async () => {
     return;
   }
   const { date, items, glued, opic } = parseReviewNote(text);
+  impAutoCat();          // 붙여넣기 복원기·클립보드 채우기는 input 이벤트가 없을 수 있다
   if (!items.length) {
     toast("항목을 못 찾았습니다 — 노트 형식을 확인해주세요");
     return;
@@ -5655,7 +5947,7 @@ document.getElementById("impParse").onclick = async () => {
   // 예전엔 Set 으로 「있다/없다」만 보고 체크를 풀어버렸는데, 그러면 **노트를 고쳐서 다시
   // 넣어도 카드가 그대로다** — 파서를 고쳐도 옛 카드는 영영 옛 내용이었다
   // (2026-09-12 Patrick: 「다시 넣었는데 질문이 또 한 줄만 나와」).
-  const known = new Map(expressions.map(x => [(x.expression || "").trim().toLowerCase(), x]));
+  // 중복 판정은 `findDupId()` — 고른 카테고리 안에서만 본다.
   // `thin` = 뜻도 질문도 없는 항목. 노트의 「다음 연습 시작 문장」처럼 **주요 표현이 아닌 것**이
   // 여기 걸린다. 처음엔 체크만 풀어뒀는데 Patrick이 "또 항목에 포함된다"고 했다 —
   // **목록에서 아예 뺀다.** 몇 개를 뺐는지는 요약 줄에 표시해 조용히 사라지지 않게 한다 (2026-08-21).
@@ -5669,9 +5961,10 @@ document.getElementById("impParse").onclick = async () => {
         ...it, rhythm, pron,
         // `**` 짝이 안 맞았다가(홀수 개) 자동 복구된 항목 — healBoldPairs() 참조.
         healed: rhythm !== rhythm0 || pron !== pron0,
-        dup: known.has(it.expression.trim().toLowerCase()),
+        category: impCat,
+        dup: !!findDupId(it.expression, impCat),
         // 체크하면 새로 만들지 않고 이 카드의 내용만 갱신한다 (학습 진도는 그대로).
-        dupId: (known.get(it.expression.trim().toLowerCase()) || {}).id || "",
+        dupId: findDupId(it.expression, impCat),
       };
     });
   // 전부 걸러진 경우 — 「0개 인식」 화면을 띄우지 말고 이유를 말해준다.
@@ -5701,9 +5994,10 @@ document.getElementById("impParse").onclick = async () => {
   const useCounts = impParsed.map(i => { try { return JSON.parse(i.useCases || "[]").length; } catch { return 0; } });
   const useN = useCounts.filter(n => n > 0).length;
   const useTotal = useCounts.reduce((a, b) => a + b, 0);
-  document.getElementById("impOpic").checked = !!opic;
+  document.getElementById("impOpic").checked = !!opic && impCat !== CAT_DRILL;
+  document.getElementById("impOpic").parentElement.hidden = impCat === CAT_DRILL;
   document.getElementById("impSum").innerHTML =
-    `<b>${date}</b> · 항목 ${impParsed.length}개` +
+    `<b>${date}</b> · <b>${impCat === CAT_DRILL ? "실수 드릴" : "복습 노트"}</b> · 항목 ${impParsed.length}개` +
     (impSkipped ? ` · 주요 표현이 아닌 ${impSkipped}개 제외` : "") +
     (fresh < impParsed.length
       ? ` · 이미 있는 것 ${impParsed.length - fresh}개는 체크 해제됨 (<b>체크하면 내용 갱신</b>)`
@@ -5745,6 +6039,7 @@ document.getElementById("impParse").onclick = async () => {
     <label class="imp-item${it.dup ? " dup" : ""}">
       <input type="checkbox" data-i="${i}"${it.dup ? "" : " checked"}>
       <div class="imp-body">
+        ${it.category === CAT_DRILL ? `<div class="imp-pat">패턴: ${esc(it.pattern || DRILL_NO_PATTERN)}</div>` : ""}
         <div class="imp-q">${esc((it.question ? plain(it.question) : "") || it.questionKo || it.title)}</div>
         <div class="imp-fix">✅ ${esc(it.expression)}</div>
         ${it.wrong ? `<div class="imp-wrong">❌ ${esc(it.wrong)}</div>` : ""}
@@ -5772,34 +6067,13 @@ document.getElementById("impSave").onclick = async () => {
     // **내용 필드만 덮어쓴다** — stage·nextReview·studied 같은 학습 진도는 건드리지 않는다.
     if (it.dupId) {
       const uref = db.collection(COL_EXPR).doc(it.dupId);
-      const patch = {
-        question: it.question, questionKo: it.questionKo,
-        ko: it.ko, wrong: it.wrong, why: it.why,
-        rhythm: it.rhythm, chunks: it.chunks,
-        pron: it.pron || "", variants: it.variants || "", useCases: it.useCases || "",
-        ...trackFields,
-      };
+      const patch = buildImportPatch(it, it.category, trackFields);
       batch.update(uref, patch);
       updated.push({ id: it.dupId, patch, expression: it.expression });
       continue;
     }
     const ref = db.collection(COL_EXPR).doc();
-    const doc = {
-      expression: it.expression, meaning: "", context: "",
-      question: it.question, questionKo: it.questionKo,
-      ko: it.ko, wrong: it.wrong, why: it.why,
-      rhythm: it.rhythm, chunks: it.chunks,
-      // 노트에 「발음」 줄이 있으면 같이 담는다 (2026-08-21). 카드의 발음 블록이 이걸 쓴다 —
-      // 빠뜨리면 파서가 뽑아놓고도 화면에 안 나온다.
-      pron: it.pron || "",
-      variants: it.variants || "",
-      // 응용 훈련이 쓰는 문장들 (2026-09-09). 파서만 고치고 여기를 빠뜨리면
-      // 뽑아놓고도 저장이 안 돼 화면에 안 나온다 — `pron` 때 실제로 겪은 실수다.
-      useCases: it.useCases || "",
-      source: SRC_REVIEW, slot: "", learnedDate: it.learnedDate,
-      stage: 0, nextReview: addDays(today, INTERVALS[0]),
-      ...trackFields,
-    };
+    const doc = buildImportDoc(it, it.category, trackFields);
     batch.set(ref, doc);
     added.push({ id: ref.id, ...doc });
   }
@@ -5813,7 +6087,8 @@ document.getElementById("impSave").onclick = async () => {
     document.getElementById("impText").value = "";
     toast([added.length ? `${added.length}개 추가` : "",
            updated.length ? `${updated.length}개 갱신` : ""].filter(Boolean).join(" · ")
-          + " — 「오늘」 탭에서 학습 체크하세요");
+          + (picked[0].category === CAT_DRILL
+            ? " — 「복습」 탭 「실수 드릴」에서 훈련하세요" : " — 「오늘」 탭에서 학습 체크하세요"));
     rerenderActive();
     prewarmTTS(added.concat(updated.map(u => ({ expression: u.expression, rhythm: u.patch.rhythm,
       source: SRC_REVIEW, track: u.patch.track }))));
@@ -5896,7 +6171,7 @@ function edResultHtml(e) {
   return `<button class="ed-hit" data-eid="${esc(e.id)}">
     <b>${esc(String(e.expression || "").slice(0, 120))}</b>
     ${ko ? `<span>${esc(String(ko).slice(0, 120))}</span>` : ""}
-    <i>${esc(srcOf(e).label)} · ${e.stage || 0}단계</i></button>`;
+    <i>${esc(srcOf(e).label)} · ${isDrill(e) ? esc(e.pattern || DRILL_NO_PATTERN) : `${e.stage || 0}단계`}</i></button>`;
 }
 function edSearch() {
   const q = document.getElementById("edQ").value.trim().toLowerCase();
@@ -5929,7 +6204,8 @@ function openEdit(e) {
   document.getElementById("edChunk").value  = variantsToText(variantsOf(e))
     || String(e.chunks || "").split(" | ").filter(Boolean).join("\n\n");
   document.getElementById("edKeep").innerHTML =
-    `복습 기록은 그대로 유지됩니다 — <b>${e.stage || 0}단계 · 다음 복습 ${esc(e.nextReview || "—")}</b>`;
+    isDrill(e) ? `맞힘·틀림 기록은 그대로 유지됩니다 — <b>${isDrillGraduated(e) ? "졸업" : `연속 ${drillStreak(e)}/${DRILL_STREAK}`}</b>`
+      : `복습 기록은 그대로 유지됩니다 — <b>${e.stage || 0}단계 · 다음 복습 ${esc(e.nextReview || "—")}</b>`;
   edCheck();
   requestAnimationFrame(() => ED_BOXES.forEach(id => edGrow(document.getElementById(id))));
   edBg.classList.add("show");
@@ -6056,6 +6332,7 @@ function renderAll() {
   renderRoutines();
   renderStreak();
   renderCalendar();
+  paintScopes();
   renderFilters();
   renderNew();
   renderDue();
@@ -6180,7 +6457,10 @@ function showUpdateBar(draft) {
   bar.textContent = "새 버전이 있습니다 — 탭해서 새로고침";
   bar.onclick = () => {
     // 새로고침하면 붙여넣은 노트가 날아간다. 들고 있다가 다시 채워준다.
-    try { if (draft) localStorage.setItem(IMP_DRAFT_KEY, draft); } catch (e) {}
+    try {
+      if (draft) localStorage.setItem(IMP_DRAFT_KEY, draft);
+      if (draft && impCatPicked) localStorage.setItem(IMP_DRAFT_CAT_KEY, impCat);
+    } catch (e) {}
     location.replace(`${location.pathname}?v=${Date.now()}`);
   };
   document.body.appendChild(bar);

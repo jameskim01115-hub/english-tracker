@@ -1,0 +1,238 @@
+// 실수 드릴 1단계 시험. 실행: node --test tests/drill.test.mjs
+// index.html 의 본 스크립트를 가짜 브라우저(vm)에 올려 실제 함수를 부른다. 네트워크·DB 쓰기 없음.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
+
+const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+const script = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)]
+  .map(m => m[1]).sort((a, b) => b.length - a.length)[0];
+const NOTE = readFileSync(new URL("./drill-note.txt", import.meta.url), "utf8");
+
+function loadApp() {
+  const stub = new Proxy(function () {}, {
+    get: (t, k) => k === Symbol.toPrimitive ? () => ""
+      : k === "then" ? undefined
+      : k === Symbol.iterator ? function* () {} : stub,
+    apply: () => stub, construct: () => stub,
+  });
+  const auth = () => ({ onAuthStateChanged() {}, setPersistence: () => new Promise(() => {}) });
+  auth.Auth = { Persistence: { LOCAL: "local" } };
+  const ctx = {
+    console, URL, URLSearchParams, document: stub, window: stub, navigator: stub, location: stub,
+    history: stub, screen: stub, speechSynthesis: stub, Audio: stub, AudioContext: stub,
+    MutationObserver: stub, innerWidth: 400, innerHeight: 800, devicePixelRatio: 1,
+    performance: { now: () => 0 }, matchMedia: () => stub,
+    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    firebase: { initializeApp() {}, firestore: Object.assign(() => stub, { FieldValue: { arrayUnion: (...v) => ({ union: v }) } }), auth },
+    setTimeout: () => 0, setInterval: () => 0, clearTimeout() {}, clearInterval() {},
+    requestAnimationFrame: () => 0, addEventListener() {}, scrollTo() {},
+    fetch: () => new Promise(() => {}),
+  };
+  vm.createContext(ctx);
+  vm.runInContext(script, ctx);
+  // 값은 JSON 으로 주고받는다 (vm 은 다른 realm 이라 deepEqual 이 어긋난다)
+  const run = code => {
+    const out = vm.runInContext(`JSON.stringify((() => { ${code} })())`, ctx);
+    return out === undefined ? undefined : JSON.parse(out);
+  };
+  const call = (name, ...args) => run(`return ${name}(...${JSON.stringify(args)})`);
+  const setCards = cards => run(`expressions = ${JSON.stringify(cards)}; today = "2026-12-10";`);
+  return { run, call, setCards };
+}
+
+const app = loadApp();
+const drill = (over = {}) => ({
+  id: "d1", source: "chatgpt-review", category: "drill", pattern: "전치사",
+  expression: "I live here.", ko: "저 여기 살아요.", chunks: "", learnedDate: "2026-11-29",
+  stage: 5, studied: true, nextReview: "9999-12-31", ...over,
+});
+const newCard = { id: "n1", source: "manual", expression: "eat out", meaning: "외식하다", learnedDate: "2026-12-01", stage: 0, nextReview: "2026-12-02" };
+const dueCard = { ...newCard, id: "n2", expression: "run errands", studied: true, stage: 1, nextReview: "2026-12-09" };
+
+test("붙여넣기: 실수 드릴 머리글·날짜·패턴을 읽는다", () => {
+  const r = app.call("parseReviewNote", NOTE.replace("2026년 11월 29일 (일)", "2026년 11월 22일 (일)"));
+  assert.equal(r.drill, true);
+  assert.equal(r.date, "2026-11-22");
+  assert.deepEqual(r.items.map(i => i.pattern), ["전치사", "관사"]);
+  assert.equal(r.items[0].expression, "Yeah, I live here, just a few blocks away.");
+  assert.equal(r.items[0].wrong, "I live in here.");
+});
+
+test("붙여넣기: 일반 노트는 실수 드릴로 보지 않고 점 형식 날짜를 그대로 읽는다", () => {
+  const note = "🗣️ 영어 회화 복습 노트\n2026.08.21 (금)\n\n1. 주말 — 인사\n\n오늘의 질문\nHow are you?\n잘 지내요?\n\nNatural Corrected Answer\nI'm good.\n뜻: 잘 지내요.\n";
+  const r = app.call("parseReviewNote", note);
+  assert.equal(r.drill, false);
+  assert.equal(r.date, "2026-08-21");
+  assert.equal(r.items.length, 1);
+});
+
+test("패턴명: 대시 앞부분, 대시가 없으면 빈 값", () => {
+  assert.equal(app.call("patternOf", "시간 시제 — 어제 갔어요"), "시간 시제");
+  assert.equal(app.call("patternOf", "전치사 - 여기"), "전치사");
+  assert.equal(app.call("patternOf", "그냥 제목"), "");
+});
+
+test("저장 문서: 드릴은 category·pattern 을 갖고, 일반 노트에는 새 필드가 없다", () => {
+  const item = app.call("parseReviewNote", NOTE).items[0];
+  const d = app.call("buildImportDoc", item, "drill", {});
+  assert.equal(d.category, "drill");
+  assert.equal(d.pattern, "전치사");
+  assert.equal(d.nextReview, "9999-12-31");
+  // 옛 버전 화면에서도 배울 표현·복습·말하기 큐에 안 섞이게 「졸업한 카드」 모양으로 저장한다
+  assert.equal(d.studied, true);
+  assert.equal(d.stage, 5);
+  const n = app.run(`today = "2026-12-10"; return buildImportDoc(${JSON.stringify(item)}, "note", {});`);
+  assert.equal("category" in n, false);
+  assert.equal("pattern" in n, false);
+  assert.equal("drillLog" in n, false);
+  assert.equal(n.nextReview, "2026-12-11");
+});
+
+test("갱신 패치: 학습 기록·졸업 기록은 건드리지 않는다", () => {
+  const item = app.call("parseReviewNote", NOTE).items[0];
+  const p = app.call("buildImportPatch", item, "drill", {});
+  for (const k of ["stage", "studied", "nextReview", "drillRight", "drillWrong", "drillGrad", "drillReset"]) assert.equal(k in p, false, k);
+  assert.equal(p.pattern, "전치사");
+  assert.equal("pattern" in app.call("buildImportPatch", item, "note", {}), false);
+});
+
+test("중복 검사: 같은 카테고리 안에서만", () => {
+  app.setCards([{ ...newCard, id: "x", expression: "I live here." }]);
+  assert.equal(app.call("findDupId", "I live here.", "drill"), "");
+  assert.equal(app.call("findDupId", "i live here. ", "note"), "x");
+  app.setCards([drill()]);
+  assert.equal(app.call("findDupId", "I live here.", "note"), "");
+  assert.equal(app.call("findDupId", "I live here.", "drill"), "d1");
+});
+
+const answer = (card, ok, date) => ({ ...card, ...app.call("drillRecordPatch", card, ok, date) });
+
+test("졸업: 서로 다른 날 3번 연속 맞히면 졸업", () => {
+  let c = drill();
+  c = answer(c, true, "2026-12-01");
+  c = answer(c, true, "2026-12-01");
+  assert.equal(app.call("drillStreak", c), 1);
+  c = answer(c, true, "2026-12-02");
+  assert.equal(app.call("isDrillGraduated", c), false);
+  c = answer(c, true, "2026-12-05");
+  assert.equal(app.call("isDrillGraduated", c), true);
+  assert.deepEqual(c.drillRight, ["2026-12-01", "2026-12-02", "2026-12-05"]);
+});
+
+test("졸업: 한 번 틀리면 0, 같은 날 다시 맞혀도 그날은 틀림", () => {
+  let c = answer(answer(drill(), true, "2026-12-01"), true, "2026-12-02");
+  c = answer(c, false, "2026-12-03");
+  c = answer(c, true, "2026-12-03");
+  assert.equal(app.call("drillStreak", c), 0);
+  assert.deepEqual(c.drillWrong, ["2026-12-03"]);
+});
+
+test("기록 패치는 원본 카드를 바꾸지 않는다", () => {
+  assert.equal(app.run(`const c = ${JSON.stringify(drill())}; drillRecordPatch(c, true, "2026-12-01"); return "drillRight" in c;`), false);
+});
+
+test("수동 졸업과 취소", () => {
+  let c = drill();
+  c = { ...c, ...app.call("drillGradPatch", true, "2026-12-01") };
+  assert.equal(app.call("isDrillGraduated", c), true);
+  c = answer(c, false, "2026-12-02");
+  assert.equal(app.call("isDrillGraduated", c), false);
+  let d = drill();
+  for (const day of ["2026-12-01", "2026-12-02", "2026-12-03"]) d = answer(d, true, day);
+  d = { ...d, ...app.call("drillGradPatch", false, "2026-12-03") };
+  assert.equal(app.call("isDrillGraduated", d), false);
+  assert.equal(app.call("drillStreak", d), 0);
+  d = answer(d, true, "2026-12-04");
+  assert.equal(app.call("drillStreak", d), 1);
+});
+
+test("기존 큐(배울 표현·복습)에는 드릴 카드가 없다", () => {
+  app.setCards([newCard, dueCard, drill()]);
+  assert.deepEqual(app.run("return newItems().map(e => e.id)"), ["n1"]);
+  assert.deepEqual(app.run("return dueItems().map(e => e.id)"), ["n2"]);
+  assert.deepEqual(app.run("return noteCards().map(e => e.id)"), ["n1", "n2"]);
+});
+
+test("오늘 드릴 큐: 졸업·오늘 답한 카드는 빠진다", () => {
+  app.setCards([drill({ id: "a" }), drill({ id: "b", drillGrad: true }),
+    drill({ id: "c", drillWrong: ["2026-12-10"] }), newCard]);
+  assert.deepEqual(app.run("return drillQueue().map(e => e.id)"), ["a"]);
+});
+
+test("필터: 드릴 카드가 없으면 항상 복습 노트, 있으면 고른 값", () => {
+  app.setCards([newCard]);
+  assert.equal(app.run(`scopeState.review = "drill"; return scopeOf("review");`), "note");
+  app.setCards([newCard, drill()]);
+  assert.equal(app.run(`return scopeOf("review");`), "drill");
+  app.run(`scopeState.review = "note";`);
+});
+
+test("게임 출제 범위: 기본은 드릴 제외, 드릴 범위는 미졸업만", () => {
+  const long = { expression: "I live right here.", chunks: "" };
+  app.setCards([newCard, drill({ id: "a", ...long }), drill({ id: "b", drillGrad: true, ...long })]);
+  assert.deepEqual(app.run(`scopeState.game = "note"; return gamePool().map(e => e.id)`), ["n1"]);
+  assert.deepEqual(app.run(`scopeState.game = "drill"; return gamePool().map(e => e.id)`), ["a"]);
+  assert.deepEqual(app.run(`scopeState.game = "all"; return gamePool().map(e => e.id)`), ["n1", "a"]);
+  app.run(`scopeState.game = "note";`);
+});
+
+test("귀로 복습 범위", () => {
+  app.setCards([newCard, dueCard, drill({ id: "a" }), drill({ id: "b", drillGrad: true })]);
+  const ids = (scope, cat) => app.run(`scopeState.ab = "${scope}"; return abPool("${cat}").map(e => e.id).sort()`);
+  assert.deepEqual(ids("note", "today"), ["n1", "n2"]);
+  assert.deepEqual(ids("drill", "today"), ["a"]);
+  assert.deepEqual(ids("all", "today"), ["a", "n1", "n2"]);
+  assert.deepEqual(ids("note", "all"), ["n1", "n2"]);
+  assert.deepEqual(ids("drill", "all"), ["a", "b"]);
+  assert.deepEqual(ids("drill", "grad"), ["b"]);
+  assert.deepEqual(ids("drill", "new"), []);
+  app.run(`scopeState.ab = "note";`);
+});
+
+test("표현 목록: 졸업 드릴은 기본으로 숨고, 패턴으로 모아 본다", () => {
+  app.setCards([newCard, drill({ id: "a" }), drill({ id: "b", drillGrad: true }),
+    drill({ id: "c", pattern: "관사" })]);
+  const ids = code => app.run(`${code}; return bankBase().map(e => e.id).sort()`);
+  assert.deepEqual(ids(`scopeState.lib = "note"; drillShowGrad = false; drillPattern = ""`), ["n1"]);
+  assert.deepEqual(ids(`scopeState.lib = "drill"`), ["a", "c"]);
+  assert.deepEqual(ids(`drillPattern = "관사"`), ["c"]);
+  assert.deepEqual(ids(`drillPattern = ""; drillShowGrad = true`), ["a", "b", "c"]);
+  assert.deepEqual(ids(`scopeState.lib = "all"; drillShowGrad = false`), ["a", "c", "n1"]);
+  app.run(`scopeState.lib = "note";`);
+});
+
+test("패턴별 진행률", () => {
+  const list = [drill({ id: "a" }), drill({ id: "b", drillGrad: true }), drill({ id: "c", pattern: "" })];
+  assert.deepEqual(app.call("patternProgress", list),
+    [{ pattern: "전치사", total: 2, grad: 1 }, { pattern: "기타", total: 1, grad: 0 }]);
+});
+
+test("저장 패치: 날짜는 덧붙이기만 한다 — 다른 기기의 기록을 지우지 않는다", () => {
+  assert.deepEqual(app.call("drillWritePatch", true, "2026-12-01"), { drillRight: { union: ["2026-12-01"] } });
+  assert.deepEqual(app.call("drillWritePatch", false, "2026-12-01"),
+    { drillWrong: { union: ["2026-12-01"] }, drillGrad: false });
+});
+
+test("두 기기 기록이 합쳐지면 같은 날 틀림이 이긴다", () => {
+  const c = drill({ drillRight: ["2026-12-01", "2026-12-02", "2026-12-03"], drillWrong: ["2026-12-03"] });
+  assert.equal(app.call("drillStreak", c), 0);
+  assert.equal(app.call("isDrillGraduated", c), false);
+});
+
+test("드릴 카드는 학습 상태여도 말하기·응용 0회·하루 몫에 들어가지 않는다", () => {
+  app.setCards([dueCard, drill({ studiedAt: "2026-12-10" })]);
+  assert.deepEqual(app.run("spPicked = { date: '', ids: [] }; return pickSpeakCards().map(e => e.id)"), ["n2"]);
+  assert.equal(app.run("return studiedToday()"), 0);
+  assert.deepEqual(app.run("return planRebalance()"), []);
+});
+
+test("게임 가중치: 드릴은 졸업 카드 가중치(0.2)로 눌리지 않는다", () => {
+  assert.equal(app.call("weightOf", drill()) > 1, true);
+});
+
+test("날짜: 「2026년 11월 2주차」는 날짜로 읽지 않는다", () => {
+  const r = app.run(`today = "2026-12-10"; return parseReviewNote(${JSON.stringify(NOTE.replace("2026년 11월 29일 (일)", "2026년 11월 2주차"))});`);
+  assert.equal(r.date, "2026-12-10");
+});

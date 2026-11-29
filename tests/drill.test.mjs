@@ -236,3 +236,114 @@ test("날짜: 「2026년 11월 2주차」는 날짜로 읽지 않는다", () => 
   const r = app.run(`today = "2026-12-10"; return parseReviewNote(${JSON.stringify(NOTE.replace("2026년 11월 29일 (일)", "2026년 11월 2주차"))});`);
   assert.equal(r.date, "2026-12-10");
 });
+
+// ── 2단계: 드릴 게임 ──
+const parsed = () => app.run(`today = "2026-12-10"; return parseReviewNote(${JSON.stringify(NOTE)}).items
+  .map((it, i) => ({ id: "g" + (i + 1), ...buildImportDoc(it, "drill", {}) }));`);
+
+test("교정 포인트: 「A → B: 이유」 줄만 읽는다", () => {
+  assert.deepEqual(app.call("fixesOf", parsed()[0]),
+    [{ a: "live in here", b: "live here", why: "here는 그 자체로 「여기에」라 in을 안 붙여요" }]);
+  assert.deepEqual(app.call("fixesOf", { why: "그냥 설명\n어제 → 오늘: 한국어\n`go` → `went`" }),
+    [{ a: "go", b: "went", why: "" }]);
+});
+
+test("빈칸: 정답 문장에서 B 를 비우고, 보기에 A 가 반드시 들어간다", () => {
+  const cards = parsed();
+  const q = app.run(`return drillBlank(${JSON.stringify(cards[0])}, ${JSON.stringify(cards)}, () => 0.3)`);
+  assert.equal(q.before, "Yeah, I ");
+  assert.equal(q.after, ", just a few blocks away.");
+  const texts = q.options.map(o => o.text);
+  assert.ok(texts.length >= 3 && texts.length <= 4);
+  assert.equal(new Set(texts.map(t => t.toLowerCase())).size, texts.length);
+  assert.ok(texts.includes("live in here"));
+  assert.deepEqual(q.options.filter(o => o.ok).map(o => o.text), ["live here"]);
+});
+
+test("빈칸: B 가 문장에 없거나 보기가 모자라면 만들지 않는다", () => {
+  const cards = parsed();
+  assert.equal(app.run(`return drillBlank(${JSON.stringify({ ...cards[0], why: "x y → zz top: 없음" })}, ${JSON.stringify(cards)})`), null);
+  assert.equal(app.run(`return drillBlank(${JSON.stringify(cards[0])}, [${JSON.stringify(cards[0])}])`), null);
+});
+
+test("빈칸: B 가 문장에 두 번 이상 나오면 자리를 알 수 없어 만들지 않는다", () => {
+  const cards = parsed();
+  const c = { ...cards[0], expression: "Can you send the report to the owner?", why: "a → the: 특정한 것" };
+  assert.equal(app.run(`return drillBlank(${JSON.stringify(c)}, ${JSON.stringify(cards)})`), null);
+});
+
+test("맞힘 기록은 판이 끝난 날이 아니라 답한 날짜로 남긴다", () => {
+  app.setCards([drill({ id: "a" }), drill({ id: "b" })]);
+  const r = app.run(`let g = newDrillGame([{ id: "a", kind: "fix" }, { id: "b", kind: "fix" }, { id: "a", kind: "ox" }]);
+    for (const day of ["2026-12-10", "2026-12-11", "2026-12-11"]) { g = { ...drillStep(g, true, day).game, i: g.i + 1 }; }
+    return drillSummary(g, expressions).rights;`);
+  assert.deepEqual(r, [{ id: "a", d: "2026-12-10" }, { id: "b", d: "2026-12-11" }, { id: "a", d: "2026-12-11" }]);
+});
+
+test("문제 종류: 카드 한 장에서 4종이 만들어지고, 틀린 문장이 없으면 O/X·고치기가 빠진다", () => {
+  const cards = parsed();
+  const kinds = c => app.run(`return drillKinds(${JSON.stringify(c)}, ${JSON.stringify(cards)}).map(q => q.kind)`);
+  assert.deepEqual(kinds(cards[0]), ["ox", "fix", "blank", "recall"]);
+  assert.deepEqual(kinds({ ...cards[0], wrong: "" }), ["blank", "recall"]);
+  assert.deepEqual(kinds({ ...cards[0], wrong: cards[0].expression }), ["blank", "recall"]);
+});
+
+test("O/X: 보여 준 문장과 정답이 일치하고 평문이다", () => {
+  const c = parsed()[0];
+  const ox = r => app.run(`return drillKinds(${JSON.stringify(c)}, [], () => ${r}).find(q => q.kind === "ox")`);
+  const t = ox(0.1), f = ox(0.9);
+  assert.deepEqual([t.isRight, t.text], [true, c.expression]);
+  assert.deepEqual([f.isRight, f.text], [false, "I live in here."]);
+});
+
+test("한→영: 뜻이나 응용 문장의 한국어만 보여 주고 그에 맞는 영어가 정답", () => {
+  const c = parsed()[0];
+  const pairs = [[c.ko, c.expression], ...JSON.parse(c.useCases).map(u => [u.ko, u.en])];
+  for (const r of [0, 0.3, 0.6, 0.99]) {
+    const q = app.run(`return drillKinds(${JSON.stringify(c)}, [], () => ${r}).find(x => x.kind === "recall")`);
+    assert.ok(pairs.some(([ko, en]) => ko === q.prompt && en === q.answer), JSON.stringify(q));
+  }
+});
+
+test("한 판 10문제: 카드가 적어도 채우고, 4종이 섞인다", () => {
+  const cards = parsed();
+  const qs = app.run(`return buildDrillRounds(${JSON.stringify(cards)}, ${JSON.stringify(cards)})`);
+  assert.equal(qs.length, 10);
+  assert.equal(new Set(qs.map(q => q.kind)).size, 4);
+  assert.equal(new Set(qs.slice(0, 8).map(q => q.id + q.kind)).size, 8);
+  const many = Array.from({ length: 14 }, (_, i) => ({ ...cards[0], id: "m" + i }));
+  const big = app.run(`return buildDrillRounds(${JSON.stringify(many)}, ${JSON.stringify(many)})`);
+  assert.equal(big.length, 10);
+  assert.equal(new Set(big.map(q => q.id)).size, 10);
+  assert.deepEqual(app.run(`return buildDrillRounds([], [])`), []);
+});
+
+test("출제 대상: 기본은 미졸업만, 졸업 포함·패턴 선택 가능", () => {
+  app.setCards([newCard, drill({ id: "a" }), drill({ id: "b", drillGrad: true }), drill({ id: "c", pattern: "관사" })]);
+  const ids = (p, g) => app.run(`return drillGamePool("${p}", ${g}).map(e => e.id)`);
+  assert.deepEqual(ids("", false), ["a", "c"]);
+  assert.deepEqual(ids("", true), ["a", "b", "c"]);
+  assert.deepEqual(ids("관사", false), ["c"]);
+});
+
+test("진행: 틀린 문제는 뒤에 한 번만 다시 나오고, 원본 판은 바뀌지 않는다", () => {
+  const r = app.run(`const g0 = newDrillGame([{ id: "a", kind: "fix" }, { id: "b", kind: "ox" }]);
+    const s1 = drillStep(g0, false);
+    const s2 = drillStep({ ...s1.game, i: 1 }, true);
+    const s3 = drillStep({ ...s2.game, i: 2 }, false);
+    return { base: g0.rounds.length, after: s1.game.rounds.length, first: s1.firstWrong,
+      last: s3.game.rounds.length, again: s3.firstWrong, retry: s1.game.rounds[2].retry };`);
+  assert.deepEqual(r, { base: 2, after: 3, first: true, last: 3, again: false, retry: true });
+});
+
+test("결과: 점수는 첫 시도 기준, 틀린 카드와 패턴별 정답률, 맞힘 기록 대상", () => {
+  app.setCards([drill({ id: "a" }), drill({ id: "b", pattern: "관사" }), drill({ id: "c", pattern: "관사" })]);
+  const r = app.run(`let g = newDrillGame([{ id: "a", kind: "fix" }, { id: "b", kind: "ox" }, { id: "c", kind: "ox" }]);
+    for (const ok of [false, true, true, true]) { g = { ...drillStep(g, ok).game, i: g.i + 1 }; }
+    return drillSummary(g, expressions);`);
+  assert.equal(r.score, 2);
+  assert.equal(r.total, 3);
+  assert.deepEqual(r.wrong.map(e => e.id), ["a"]);
+  assert.deepEqual(r.rights.map(x => x.id), ["b", "c"]);
+  assert.deepEqual(r.patterns, [{ pattern: "전치사", ok: 0, total: 1 }, { pattern: "관사", ok: 2, total: 2 }]);
+});

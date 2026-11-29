@@ -626,6 +626,27 @@
     background: var(--accent); color: #fff; font-size: 14.5px; font-weight: 800;
     cursor: pointer; font-family: inherit;
   }
+  .g-hint { margin-top: 8px; font-size: 13px; color: var(--sub); }
+  .g-input {
+    width: 100%; margin-top: 12px; background: var(--card2); border: 1px solid var(--line);
+    border-radius: 12px; padding: 12px 14px; color: var(--text); font-size: 16px;
+    font-family: inherit; outline: none; resize: none;
+  }
+  .g-next[hidden] { display: none; }
+  .g-ans { display: flex; align-items: flex-start; gap: 10px; }
+  .g-ans .ans { flex: 1; min-width: 0; }
+  .g-ans .spk { margin-left: auto; }
+  .g-ans .g-prompt { flex: 1; min-width: 0; }
+  .g-ans > .spk { margin-top: 9px; }
+  .g-feed .fc-btns button { min-height: 48px; }
+  /* O/X 3초 — 남은 시간을 보여 주는 한 줄. 의미가 있는 움직임이다. */
+  .g-timer { height: 4px; margin: 10px 0 4px; background: #2a3040; border-radius: 2px; overflow: hidden; }
+  .g-timer i { display: block; height: 100%; background: var(--gold); transform-origin: left; animation: gdTime linear forwards; }
+  @keyframes gdTime { to { transform: scaleX(0); } }
+  .g-filters { flex-wrap: wrap; justify-content: center; margin: 16px 0 0; }
+  .g-weak.g-pat .row .x { color: var(--sub); font-variant-numeric: tabular-nums; }
+  .g-ko { margin-top: 3px; font-size: 12px; color: var(--sub); font-weight: 600; }
+  .g-hero .more-btn { margin-top: 8px; }
   .g-score { font-size: 44px; font-weight: 800; letter-spacing: -1px; }
   .g-score small { font-size: 18px; color: var(--sub); font-weight: 700; }
 
@@ -1265,7 +1286,7 @@ const COL_DEL = "english_deleted";
 // 배포할 때마다 바꾼다. 실행 중인 페이지가 최신인지 판별하는 유일한 근거다.
 // GitHub Pages가 max-age=600을 보내고 iOS Safari는 그보다 더 오래 들고 있어서,
 // "고쳤는데 왜 그대로냐"가 반복됐다. 이 값으로 감지해 새로고침을 띄운다.
-const BUILD = "2026-11-29-01";
+const BUILD = "2026-11-29-02";
 
 // Supertonic 3 TTS 릴레이 (Hostinger VPS). iOS Safari가 프리미엄 음성을 웹에 주지 않아
 // 아이폰에서 기계음밖에 못 쓰던 문제를 서버 생성 mp3로 해결한다. 실패하면 기기 음성으로 폴백.
@@ -3396,6 +3417,7 @@ function setTab(name) {
   scrollTo({ top: 0, behavior: "instant" in window ? "instant" : "auto" });
   if (name !== "say") stopSayLoop();   // 발음 탭을 떠나면 돌던 반복은 끝낸다
   if (name === "game" && !game) renderGameStart();
+  if (game && game.drill) { if (name === "game") resumeDrillRound(); else stopDrillTimer(); }
   if (name === "lib") ensureAllLoaded();
 }
 document.querySelectorAll("nav.tabs button").forEach(b => {
@@ -4727,6 +4749,7 @@ function gamePool() {
 }
 
 function renderGameStart() {
+  if (scopeOf("game") === CAT_DRILL) { paintScopes(); renderDrillStart(); return; }
   const pool = gamePool();
   const best = parseInt(localStorage.getItem("et_best") || "0", 10);
   paintScopes();
@@ -4934,6 +4957,360 @@ async function endGame() {
     try { await batch.commit(); }
     catch (err) { console.error(err); toast("게임 기록 저장 실패"); }
   }
+}
+
+// ═══════════════ 🎯 실수 드릴 게임 (2026-11-29) ═══════════════
+// 내가 실제로 틀렸던 문장만으로 4종(O/X·고쳐 말하기·빈칸 선택·한→영)을 섞어 한 판 10문제.
+// 화면은 게임 탭을 그대로 쓴다. 기록은 1단계의 `drillRight`·`drillWrong` 에 들어간다:
+// **틀리면 그 자리에서**, 맞힘은 판이 끝날 때(한 번도 안 틀린 카드만) 저장한다.
+const OX_MS = 3000;
+const DRILL_KINDS = ["ox", "fix", "blank", "recall"];
+const DRILL_KIND_LABEL = { ox: "O/X 판정", fix: "고쳐 말하기", blank: "빈칸 선택", recall: "한→영 순간 인출" };
+let drillGamePattern = "";     // 빈 값 = 모든 패턴
+let drillGameGrad = false;     // 졸업 카드 포함
+let drillTimer = 0;
+
+const looseText = s => String(s || "").toLowerCase().replace(/[^a-z0-9' ]+/g, " ").replace(/\s+/g, " ").trim();
+// Key Corrections 의 「A → B: 이유」 줄. A·B 가 영어인 줄만 쓴다.
+function fixesOf(e) {
+  const clean = x => x.trim().replace(/^[`"'“”]+|[`"'“”.,]+$/g, "").trim();
+  return String(e.why || "").split("\n").map(line => {
+    const m = line.match(/^\s*(.+?)\s*(?:→|⇒|->)\s*([^:：]+?)\s*(?:[:：]\s*(.*))?$/);
+    if (!m) return null;
+    const a = clean(m[1]), b = clean(m[2]);
+    const english = t => /[A-Za-z]/.test(t) && !hasHangul(t);
+    return english(a) && english(b) && looseText(a) !== looseText(b)
+      ? { a, b, why: (m[3] || "").trim() } : null;
+  }).filter(Boolean);
+}
+// 정답 문장에서 B 를 비운다. 보기에는 틀린 표현 A 가 반드시 들어가고,
+// 나머지는 다른 드릴 카드의 교정 표현(같은 패턴 먼저)에서 가져온다. 3개가 안 되면 만들지 않는다.
+function drillBlank(e, bank, rand = Math.random) {
+  const sentence = plain(e.expression);
+  for (const f of fixesOf(e)) {
+    const body = f.b.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const found = [...sentence.matchAll(new RegExp(`(^|[^A-Za-z0-9'])(${body})(?![A-Za-z0-9'])`, "gi"))];
+    if (found.length !== 1) continue;      // 두 번 이상 나오면 어느 자리를 고친 건지 알 수 없다
+    const m = found[0];
+    const start = m.index + m[1].length, answer = m[2];
+    const seen = new Set([looseText(answer), looseText(f.a)]);
+    const others = [];
+    const mine = e.pattern || "";
+    const rest = bank.filter(x => x.id !== e.id);
+    for (const group of [rest.filter(x => (x.pattern || "") === mine), rest.filter(x => (x.pattern || "") !== mine)]) {
+      const words = group.flatMap(x => fixesOf(x).flatMap(g => [g.b, g.a]))
+        .filter(t => !seen.has(looseText(t)) && seen.add(looseText(t)));
+      others.push(...shuffleBy(words, rand));
+    }
+    const picked = others.slice(0, 2);
+    if (!picked.length) continue;
+    const options = shuffleBy([answer, f.a, ...picked], rand)
+      .map(text => ({ text, ok: text === answer }));
+    return { kind: "blank", id: e.id, before: sentence.slice(0, start),
+      after: sentence.slice(start + answer.length), answer: sentence, options };
+  }
+  return null;
+}
+function shuffleBy(list, rand) {
+  const x = list.slice();
+  for (let i = x.length - 1; i > 0; i--) {
+    const j = Math.floor(rand() * (i + 1));
+    [x[i], x[j]] = [x[j], x[i]];
+  }
+  return x;
+}
+// 카드 한 장으로 낼 수 있는 문제들 (종류마다 하나).
+function drillKinds(e, bank, rand = Math.random) {
+  const right = plain(e.expression), wrong = plain(e.wrong || "");
+  const hasWrong = !!wrong && looseText(wrong) !== looseText(right);
+  const out = [];
+  if (hasWrong) {
+    const isRight = rand() < 0.5;
+    out.push({ kind: "ox", id: e.id, isRight, text: isRight ? right : wrong, answer: right });
+    out.push({ kind: "fix", id: e.id, wrong, answer: right });
+  }
+  const blank = drillBlank(e, bank, rand);
+  if (blank) out.push(blank);
+  const asks = [
+    ...(koTextOf(e) ? [{ prompt: koTextOf(e), answer: right }] : []),
+    ...useCasesOf(e).filter(u => u.ko && u.en).map(u => ({ prompt: u.ko, answer: plain(u.en) })),
+  ];
+  if (asks.length) out.push({ kind: "recall", id: e.id, ...asks[Math.floor(rand() * asks.length)] });
+  return out;
+}
+// 한 판. 카드를 돌아가며 하나씩, 덜 나온 종류를 먼저 고른다. 카드가 적으면 다시 돈다.
+// 오늘 아직 안 푼 카드 → 연속 정답이 적은 카드 순으로 앞에 세운다.
+function buildDrillRounds(cards, bank, n = GAME_LEN, rand = Math.random) {
+  const order = shuffleBy(cards, rand).sort((a, b) =>
+    (drillAnsweredOn(a, today) - drillAnsweredOn(b, today)) || (drillStreak(a) - drillStreak(b)));
+  const used = new Map();
+  const count = Object.fromEntries(DRILL_KINDS.map(k => [k, 0]));
+  const rounds = [];
+  let added = true;
+  while (rounds.length < n && added) {
+    added = false;
+    for (const e of order) {
+      if (rounds.length >= n) break;
+      const all = drillKinds(e, bank, rand);
+      if (!all.length) continue;
+      let done = used.get(e.id) || [];
+      let open = all.filter(q => !done.includes(q.kind));
+      if (!open.length) { open = all; done = []; }
+      const q = shuffleBy(open, rand).sort((a, b) => count[a.kind] - count[b.kind])[0];
+      used.set(e.id, done.concat(q.kind));
+      count[q.kind]++;
+      rounds.push(q);
+      added = true;
+    }
+  }
+  return rounds;
+}
+function drillGamePool(pattern, includeGrad) {
+  return expressions.filter(e => isDrill(e)
+    && (includeGrad || !isDrillGraduated(e))
+    && (!pattern || (e.pattern || DRILL_NO_PATTERN) === pattern));
+}
+function newDrillGame(rounds) {
+  return { drill: true, rounds, base: rounds.length, i: 0, combo: 0, answers: [], wrongIds: [] };
+}
+// 한 문제의 결과를 반영한 새 게임. 틀린 문제는 같은 판 뒤에 한 번만 다시 낸다.
+function drillStep(g, ok, date = today) {
+  const r = g.rounds[g.i];
+  const firstWrong = !ok && !g.wrongIds.includes(r.id);
+  return {
+    firstWrong,
+    game: {
+      ...g,
+      rounds: !ok && !r.retry ? g.rounds.concat({ ...r, retry: true }) : g.rounds,
+      answers: g.answers.concat({ id: r.id, ok, retry: !!r.retry, d: date }),
+      wrongIds: firstWrong ? g.wrongIds.concat(r.id) : g.wrongIds,
+    },
+  };
+}
+// 점수와 패턴별 정답률은 첫 시도만 센다.
+function drillSummary(g, cards) {
+  const byId = new Map(cards.map(e => [e.id, e]));
+  const first = g.answers.filter(a => !a.retry);
+  const rows = new Map();
+  for (const a of first) {
+    const e = byId.get(a.id);
+    if (!e) continue;
+    const pattern = e.pattern || DRILL_NO_PATTERN;
+    const r = rows.get(pattern) || { pattern, ok: 0, total: 0 };
+    rows.set(pattern, { pattern, ok: r.ok + (a.ok ? 1 : 0), total: r.total + 1 });
+  }
+  // 한 번도 안 틀린 카드의 (카드, 답한 날) 목록 — 자정을 넘긴 판도 답한 날로 남는다.
+  const rights = new Map(g.answers.filter(a => !g.wrongIds.includes(a.id))
+    .map(a => [`${a.id}|${a.d}`, { id: a.id, d: a.d }]));
+  return {
+    score: first.filter(a => a.ok).length, total: first.length,
+    wrong: g.wrongIds.map(id => byId.get(id)).filter(Boolean),
+    rights: [...rights.values()],
+    patterns: [...rows.values()],
+  };
+}
+function stopDrillTimer() { clearTimeout(drillTimer); drillTimer = 0; }
+function renderDrillStart() {
+  const box = document.getElementById("gameBox");
+  const patterns = patternProgress(expressions.filter(isDrill));
+  if (drillGamePattern && !patterns.some(r => r.pattern === drillGamePattern)) drillGamePattern = "";
+  const pool = drillGamePool(drillGamePattern, drillGameGrad);
+  const rounds = buildDrillRounds(pool, expressions.filter(isDrill));
+  const chip = (p, label) =>
+    `<button data-p="${esc(p)}" class="${drillGamePattern === p ? "on" : ""}">${esc(label)}</button>`;
+  box.innerHTML = `
+    <div class="g-hero">
+      <h2>실수 드릴</h2>
+      <p>O/X 판정 · 고쳐 말하기 · 빈칸 선택 · 한→영<br>
+      틀린 문제는 뒤에 한 번 더 나옵니다.</p>
+      <div class="filters g-filters" id="gdFilters">${chip("", "모든 패턴")}${patterns.map(r => chip(r.pattern, r.pattern)).join("")}
+        <button data-g="1" class="${drillGameGrad ? "on" : ""}">졸업 카드 포함</button></div>
+      <button class="g-go" id="gGo"${rounds.length ? "" : " disabled"}>
+        ${rounds.length ? `시작하기 — 카드 ${pool.length}장, ${rounds.length}문제` : "풀 카드가 없습니다"}</button>
+    </div>`;
+  box.querySelectorAll("#gdFilters button").forEach(b => b.addEventListener("click", () => {
+    if (b.dataset.g) drillGameGrad = !drillGameGrad;
+    else drillGamePattern = b.dataset.p;
+    renderDrillStart();
+  }));
+  const go = document.getElementById("gGo");
+  if (go && !go.disabled) go.onclick = startDrillGame;
+}
+function startDrillGame() {
+  if (!canWrite()) return;
+  const rounds = buildDrillRounds(drillGamePool(drillGamePattern, drillGameGrad), expressions.filter(isDrill));
+  if (!rounds.length) { toast("출제할 카드가 없습니다"); return; }
+  game = newDrillGame(rounds);
+  paintScopes();
+  renderDrillRound();
+}
+function renderDrillRound() {
+  stopDrillTimer();
+  const r = game.rounds[game.i];
+  const e = expressions.find(x => x.id === r.id);
+  if (!e) { nextDrillRound(); return; }          // 판 도중에 지워진 카드
+  const box = document.getElementById("gameBox");
+  let body = "";
+  if (r.kind === "ox") {
+    body = `<div class="g-timer"><i id="gdBar"></i></div>
+      <div class="g-ans"><div class="g-prompt">${esc(r.text)}</div>${spkBtn(r.text, true)}</div>
+      <div class="g-opts">
+        <button class="g-opt" data-v="1">O — 맞는 영어</button>
+        <button class="g-opt" data-v="0">X — 틀린 영어</button></div>`;
+  } else if (r.kind === "blank") {
+    body = `<div class="g-prompt sm">${esc(r.before)}<span class="blank">______</span>${esc(r.after)}</div>
+      ${koTextOf(e) ? `<div class="g-sub-ko">${esc(koTextOf(e))}</div>` : ""}
+      <div class="g-opts">${r.options.map((o, i) =>
+        `<button class="g-opt" data-i="${i}">${esc(o.text)}</button>`).join("")}</div>`;
+  } else {
+    body = `${r.kind === "fix"
+        ? `<div class="g-ans"><div class="g-prompt">${esc(r.wrong)}</div>${spkBtn(r.wrong, true)}</div>`
+        : `<div class="g-prompt ko">${esc(r.prompt)}</div>`}
+      <div class="g-hint">${r.kind === "fix" ? "고쳐서 말하거나 적어 보세요" : "영어로 말해 보세요"}</div>
+      ${r.kind === "fix" ? `<textarea class="g-input" id="gdInput" rows="2" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="적지 않고 말만 해도 됩니다"></textarea>` : ""}
+      <button class="g-next" id="gdReveal">정답 보기</button>`;
+  }
+  box.innerHTML = `${gameBarHtml()}
+    <div class="g-card">
+      <div class="g-kind">${DRILL_KIND_LABEL[r.kind]}${r.retry ? " · 다시" : ""}</div>
+      ${body}
+      <div id="gFeed"></div>
+    </div>`;
+  bindDrillSpeak(box);              // 정답 영역(`gFeed`)은 아직 비어 있어 겹쳐 묶이지 않는다
+  if (r.kind === "ox") {
+    box.querySelectorAll(".g-opt").forEach(b => b.addEventListener("click", () =>
+      finishDrillChoice(r, b.dataset.v === (r.isRight ? "1" : "0"), b)));
+    const bar = document.getElementById("gdBar");
+    bar.style.animationDuration = OX_MS + "ms";
+    // 게임 탭이 보일 때만 시간을 잰다. 돌아오면 `setTab` 이 문제를 다시 그린다.
+    if (activeTab === "game" && !document.hidden) drillTimer = setTimeout(() => finishDrillChoice(r, false, null), OX_MS);
+    else bar.style.animationPlayState = "paused";
+  } else if (r.kind === "blank") {
+    box.querySelectorAll(".g-opt").forEach(b => b.addEventListener("click", () =>
+      finishDrillChoice(r, r.options[Number(b.dataset.i)].ok, b)));
+  } else {
+    document.getElementById("gdReveal").onclick = () => revealDrill(r, e);
+  }
+}
+function drillPointHtml(e) {
+  const fixes = fixesOf(e);
+  const lines = fixes.length
+    ? fixes.map(f => `${f.a} → ${f.b}${f.why ? `: ${f.why}` : ""}`)
+    : String(e.why || "").split("\n").filter(Boolean).slice(0, 3);
+  return lines.map(l => `<div class="sub">${esc(l)}</div>`).join("");
+}
+function drillAnswerRow(text) {
+  return `<div class="g-ans"><div class="ans">${esc(text)}</div>${spkBtn(text, true)}</div>`;
+}
+function bindDrillSpeak(box) {
+  box.querySelectorAll("[data-say]").forEach(el => el.addEventListener("click", () => tapSpeak(el)));
+}
+// 기록은 틀린 순간 바로 남긴다 — 판을 끝내지 않고 나가도 틀림은 남아야 한다.
+function applyDrillResult(ok) {
+  const step = drillStep(game, ok);
+  game = step.game;
+  haptic(ok ? 30 : [40, 40, 40]);
+  if (!step.firstWrong) return;
+  const e = expressions.find(x => x.id === game.rounds[game.i].id);
+  if (!e) return;
+  saveDrill(e.id, drillRecordPatch(e, false, today), drillWritePatch(false, today));
+  renderDue(); updateDots();
+}
+function finishDrillChoice(r, ok, clicked) {
+  if (!game || !game.drill || game.rounds[game.i] !== r) return;   // 늦게 온 타이머
+  const feed = document.getElementById("gFeed");
+  if (!feed || feed.dataset.done) return;
+  feed.dataset.done = "1";
+  stopDrillTimer();
+  const e = expressions.find(x => x.id === r.id);
+  const box = document.getElementById("gameBox");
+  box.querySelectorAll(".g-opt").forEach(b => {
+    b.disabled = true;
+    const right = r.kind === "ox" ? b.dataset.v === (r.isRight ? "1" : "0") : r.options[Number(b.dataset.i)].ok;
+    if (right) b.classList.add("right");
+    else if (b === clicked) b.classList.add("wrong");
+  });
+  const bar = document.getElementById("gdBar");
+  if (bar) bar.style.animationPlayState = "paused";
+  applyDrillResult(ok);
+  const last = game.i === game.rounds.length - 1;
+  feed.innerHTML = `<div class="g-feed">
+      <div class="verdict ${ok ? "ok" : "no"}">${ok ? "정답" : r.kind === "ox" && !clicked ? "시간 초과" : "오답"}</div>
+      ${drillAnswerRow(r.answer)}
+      ${!ok && e ? drillPointHtml(e) : ""}
+      <button class="g-next" id="gNext">${last ? "결과 보기" : "다음 문제"}</button>
+    </div>`;
+  bindDrillSpeak(feed);
+  document.getElementById("gNext").onclick = nextDrillRound;
+}
+function revealDrill(r, e) {
+  const feed = document.getElementById("gFeed");
+  if (feed.dataset.done) return;
+  feed.dataset.done = "1";
+  const typed = (document.getElementById("gdInput") || {}).value || "";
+  document.getElementById("gdReveal").hidden = true;
+  feed.innerHTML = `<div class="g-feed">
+      ${typed.trim() ? `<div class="sub">내가 적은 것: ${esc(typed.trim())}</div>` : ""}
+      ${drillAnswerRow(r.answer)}
+      ${drillPointHtml(e)}
+      <div class="fc-btns">
+        <button class="btn-again" id="gdNo">틀림</button>
+        <button class="btn-good" id="gdOk">맞음</button></div>
+    </div>`;
+  bindDrillSpeak(feed);
+  const grade = ok => {
+    if (!game || game.rounds[game.i] !== r) return;
+    applyDrillResult(ok);
+    nextDrillRound();
+  };
+  document.getElementById("gdNo").onclick = () => grade(false);
+  document.getElementById("gdOk").onclick = () => grade(true);
+}
+function nextDrillRound() {
+  stopLoop();
+  game = { ...game, i: game.i + 1 };
+  if (game.i >= game.rounds.length) endDrillGame();
+  else renderDrillRound();
+}
+function endDrillGame() {
+  stopDrillTimer();
+  const sum = drillSummary(game, expressions);
+  game = null;
+  for (const { id, d } of sum.rights) {
+    const e = expressions.find(x => x.id === id);      // 앞 저장이 반영된 새 카드를 다시 읽는다
+    if (e) saveDrill(id, drillRecordPatch(e, true, d), drillWritePatch(true, d));
+  }
+  const box = document.getElementById("gameBox");
+  box.innerHTML = `
+    <div class="g-hero">
+      <div class="g-score">${sum.score}<small> / ${sum.total}</small></div>
+      <p>첫 시도 기준</p>
+      <button class="g-go" id="gAgain">다시 하기</button>
+      <button class="more-btn" id="gdHome">패턴 고르기</button>
+    </div>
+    <div class="sec-head"><div class="sec-title">패턴별 정답률</div></div>
+    <div class="g-weak g-pat">${sum.patterns.map(r => `<div class="row"><div class="e">${esc(r.pattern)}</div>
+      <div class="x">${r.ok}/${r.total} · ${Math.round(r.ok / r.total * 100)}%</div></div>`).join("")}</div>
+    ${sum.wrong.length ? `<div class="sec-head"><div class="sec-title">틀린 카드</div></div>
+      <div class="g-weak">${sum.wrong.map(e => `<div class="row">
+        <div class="e">${esc(plain(e.expression))}<div class="g-ko">${esc(koTextOf(e))}</div></div>
+        ${spkBtn(e.expression, true)}</div>`).join("")}</div>`
+      : `<div class="empty" style="margin-top:14px"><b>전부 맞혔습니다.</b></div>`}`;
+  document.getElementById("gAgain").onclick = startDrillGame;
+  document.getElementById("gdHome").onclick = renderDrillStart;
+  bindDrillSpeak(box);
+  paintScopes();
+  renderDue(); renderBank(); updateDots();
+}
+document.addEventListener("visibilitychange", () => {
+  if (!game || !game.drill) return;
+  if (document.hidden) stopDrillTimer();
+  else resumeDrillRound();
+});
+// 답하기 전의 O/X 문제만 다시 그려 시간을 처음부터 잰다.
+function resumeDrillRound() {
+  const feed = document.getElementById("gFeed");
+  if (!drillTimer && game.rounds[game.i].kind === "ox" && feed && !feed.dataset.done) renderDrillRound();
 }
 
 // ═══════════════ 표현 전체 (라이브러리) ═══════════════

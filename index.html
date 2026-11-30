@@ -1288,7 +1288,7 @@ const COL_DEL = "english_deleted";
 // 배포할 때마다 바꾼다. 실행 중인 페이지가 최신인지 판별하는 유일한 근거다.
 // GitHub Pages가 max-age=600을 보내고 iOS Safari는 그보다 더 오래 들고 있어서,
 // "고쳤는데 왜 그대로냐"가 반복됐다. 이 값으로 감지해 새로고침을 띄운다.
-const BUILD = "2026-11-29-05";
+const BUILD = "2026-11-30-01";
 
 // Supertonic 3 TTS 릴레이 (Hostinger VPS). iOS Safari가 프리미엄 음성을 웹에 주지 않아
 // 아이폰에서 기계음밖에 못 쓰던 문제를 서버 생성 mp3로 해결한다. 실패하면 기기 음성으로 폴백.
@@ -2194,6 +2194,7 @@ function speakServer(text, voice, btn, onEnd) {
   if (!t) return;
   if (!audioEl) audioEl = new Audio();
   try { audioEl.pause(); } catch (e) { /* 아직 재생 전 */ }
+  audioEl.loop = false;
   const done = () => { if (btn) btn.classList.remove("on"); };
   let startedAt = 0;
   audioEl.onplaying = () => { if (!startedAt) startedAt = performance.now(); };
@@ -2275,7 +2276,7 @@ function playOnce(text, btn, onEnd) {
 // **한 번 재생이 끝나고 `CYC_IDLE_MS` 가 지나면 상태를 푼다** — 안 그러면 한참 뒤에
 // 「소리만 한 번 더」 눌렀을 때 느닷없이 쉐도잉이 돌아간다. 연속으로 누를 때만 모드가 오른다.
 // 반복은 **전체 문장에만** 붙는다(`isFullSentence` → `data-cyc`). 조각·칩은 예전처럼 한 번만 난다.
-// 멈추는 경우: 네 번째 탭 · 다른 🔊 · 발음 탭 재생 · 카드가 닫히거나 다시 그려짐 · 백그라운드.
+// 멈추는 경우: 네 번째 탭 · 다른 🔊 · 발음 탭 재생 · 카드가 닫히거나 다시 그려짐 · 백그라운드(타이머 방식 반복만).
 // 고정 초 대신 문장 길이에 비례시키는 이유: 1.5초 고정이면 짧은 표현엔 길고 긴 문장은 절반도 못 말한다.
 const CYC_MODES = [
   null,                                                                 // 0 — 한 번만 재생
@@ -2332,8 +2333,10 @@ function stopLoop() {
   clearInterval(loop.watch);
   paintSpk(loop.btn, -1);
   loop.btn.classList.remove("on");   // 재생 도중 끊으면 onended 가 안 와 파란 불이 남는다
+  const wasBaked = loop.baked;
   loop = null;
   try { if (audioEl) audioEl.pause(); } catch (e) { /* 재생 전 */ }
+  dropLoopBlob(wasBaked);
   try { if ("speechSynthesis" in window) speechSynthesis.cancel(); } catch (e) { /* 미지원 */ }
 }
 
@@ -2359,8 +2362,80 @@ function tapSpeak(btn) {
 
 function loopPlay(id) {
   if (!loop || loop.id !== id) return;
+  if (loop.mode !== 0 && !loop.noBake && voiceKey().startsWith(SRV_PREFIX)) { loopBake(id); return; }
   // 「그냥 재생」은 예전 🔊 처럼 버튼에 파란 불(.on)을 준다. 반복 모드는 이미 색이 있어 넘기지 않는다.
   playOnce(loop.text, loop.mode === 0 ? loop.btn : null, ms => loopNext(id, ms));
+}
+
+// ── 잠금화면에서도 도는 카드 반복 (2026-11-30) ─────────────────────────
+// 화면이 꺼지면 타이머가 멈춰 다음 회차가 안 온다. 그래서 「문장 + 쉼」 한 회차를 WAV 하나로 구워
+// `audioEl.loop` 로 돌린다 — 반복하는 동안 자바스크립트가 필요 없다.
+// 기기 음성이거나 굽기에 실패하면 예전 타이머 방식이고, 그 경로는 화면이 꺼지면 멈춘다.
+let loopBlobUrl = null;
+const LOOP_BAKE_TIMEOUT_MS = 8000;   // 서버가 응답하지 않으면 타이머 방식으로 넘어간다
+
+async function loopBake(id) {
+  loop.baking = true;
+  const gap = loop.mode === 1 ? LOOP_SHADOW_GAP_MS : "follow";
+  const timeout = setTimeout(() => loopFallback(id), LOOP_BAKE_TIMEOUT_MS);
+  const built = await abBuildBlob([{ t: loop.text, gap, tail: true }]).catch(() => null);
+  clearTimeout(timeout);
+  // 그 사이 껐거나, 시간 초과로 이미 타이머 방식이 돌고 있으면 늦게 온 파일은 버린다.
+  if (!loop || loop.id !== id || loop.noBake) { if (built) URL.revokeObjectURL(built.url); return; }
+  loop.baking = false;
+  if (!built) { loopFallback(id); return; }
+  if (!audioEl) audioEl = new Audio();
+  dropLoopBlob(false);
+  loop.baked = true;
+  loopBlobUrl = built.url;
+  audioEl.onended = null;
+  audioEl.ontimeupdate = null;
+  audioEl.onplaying = null;
+  audioEl.onerror = () => loopFallback(id);
+  audioEl.onplay = () => abMediaState("playing");
+  audioEl.onpause = () => abMediaState("paused");
+  audioEl.loop = true;
+  audioEl.src = built.url;
+  abMediaInit();
+  loopMediaMeta(loop.text);
+  const p = audioEl.play();
+  if (p && p.catch) p.catch(err => {
+    if (err && err.name === "AbortError") return;
+    loopFallback(id);
+  });
+}
+
+// 굽기·재생 실패 — 타이머 방식으로 돌린다. 화면이 꺼져 있으면 이어갈 수 없으니 끈다.
+function loopFallback(id) {
+  if (!loop || loop.id !== id || loop.noBake) return;   // 실패 신호가 두 번 와도 한 번만
+  dropLoopBlob(loop.baked);
+  loop.noBake = true;   // 이 반복에서는 다시 굽지 않는다 — 회차마다 서버에 요청하게 된다
+  loop.baked = false;
+  loop.baking = false;
+  if (document.hidden) { stopLoop(); return; }
+  playOnce(loop.text, null, ms => loopNext(id, ms));
+}
+
+function dropLoopBlob(clearMedia) {
+  if (audioEl) { audioEl.loop = false; audioEl.onplay = null; audioEl.onpause = null; }
+  if (loopBlobUrl) { URL.revokeObjectURL(loopBlobUrl); loopBlobUrl = null; }
+  if (!clearMedia || !("mediaSession" in navigator)) return;
+  try { navigator.mediaSession.metadata = null; } catch (e) { /* 미지원 */ }
+  abMediaState("none");
+  abMediaLast = "";
+}
+
+function loopMediaMeta(text) {
+  if (!("mediaSession" in navigator)) return;
+  try {
+    navigator.mediaSession.metadata = new MediaMetadata({ title: plain(text), artist: "반복 듣기", album: "영어 트래커" });
+  } catch (e) { /* MediaMetadata 미지원 */ }
+}
+
+// 화면이 꺼질 때. 한 번 재생과 구운 반복은 그대로 두고, 타이머가 필요한 반복만 끈다.
+function stopLoopsOnHide() {
+  stopSayLoop();
+  if (loop && loop.mode !== 0 && !loop.baked && !loop.baking) stopLoop();
 }
 
 // 따라 말하기 쉼. 무릎점까지는 재생 시간 그대로, 그 위는 `LOOP_REPEAT_TAIL` 배로 넉넉히 준다.
@@ -2383,7 +2458,7 @@ function loopNext(id, ms) {
   loop.timer = setTimeout(() => loopPlay(id), gap);
 }
 
-document.addEventListener("visibilitychange", () => { if (document.hidden) { stopLoop(); stopSayLoop(); } });
+document.addEventListener("visibilitychange", () => { if (document.hidden) stopLoopsOnHide(); });
 
 // 「전체 문장」일 때만 반복을 붙인다 (2026-09-15 Patrick) — `I think I can` 같은 조각은 반복할 이유가 없다.
 // 판정은 **끝 글자**로 한다. 실데이터(2026-09-09 백업) 기준 문장은 전부 `. ? !` 또는 끝 억양(↘ ↓ ↗)으로
@@ -2556,7 +2631,7 @@ async function abBuildBlob(steps) {
     const start = total / sr;
     const buf = buffers.get(urlFor(st));
     if (buf) { pieces.push(buf.getChannelData(0)); total += buf.length; }
-    const last = idx >= steps.length - 1;
+    const last = idx >= steps.length - 1 && !st.tail;   // tail: 마지막 회차 뒤에도 쉼 (카드 반복)
     // 「따라 말하기」 쉼은 **방금 디코딩한 실제 길이**로 정한다 — 카드 🔁 와 같은 `repeatGap()`.
     // 마지막 회차도 쉼이 있어야 마지막 따라 말하기를 할 수 있다. 그 외 마지막은 0(곧바로 다음 표현).
     const gapMs = st.gap === "follow" ? repeatGap(buf ? buf.duration * 1000 : 0)
@@ -2616,6 +2691,7 @@ function abPlayBlob(built, id, i) {
   ab.s = 0;
   if (!audioEl) audioEl = new Audio();
   try { audioEl.pause(); } catch (e) { /* 재생 전 */ }
+  audioEl.loop = false;
   audioEl.ontimeupdate = () => {
     if (!ab || ab.id !== id || !ab.marks) return;
     const t = audioEl.currentTime;
@@ -2750,11 +2826,17 @@ function abMediaInit() {
   if (abMediaReady || !("mediaSession" in navigator)) return;
   abMediaReady = true;
   const on = (name, fn) => { try { navigator.mediaSession.setActionHandler(name, fn); } catch (e) { /* 미지원 동작 */ } };
-  on("play", () => { if (ab && abPaused) abTogglePause(); });
-  on("pause", () => { if (ab && !abPaused) abTogglePause(); });
+  on("play", () => {
+    if (ab) { if (abPaused) abTogglePause(); }
+    else if (loop && loop.baked) audioEl.play().catch(() => { /* 다음 조작에서 다시 시도 */ });
+  });
+  on("pause", () => {
+    if (ab) { if (!abPaused) abTogglePause(); }
+    else if (loop && loop.baked) audioEl.pause();
+  });
   on("previoustrack", () => { if (ab) abNext(-1); });
   on("nexttrack", () => { if (ab) abNext(1); });
-  on("stop", () => { if (ab) abStop(); });
+  on("stop", () => { if (ab) abStop(); else stopLoop(); });
 }
 // 표현이 바뀔 때만 갱신한다. 반복 회차마다 새로 쓰면 잠금화면이 깜빡인다.
 function abMediaMeta(e) {
@@ -3042,7 +3124,7 @@ function abPaint() {
 
 // 백그라운드에서 타이머가 얼어 재생이 끊긴 채 돌아오는 일이 있다(iOS). 화면이 다시 보일 때
 // 한참 아무 일도 없었으면 이어서 튼다. **오디오북은 `visibilitychange` 로 멈추지 않는다** —
-// 카드 🔁 와 발음 탭 반복만 멈춘다(위쪽 핸들러). 주머니에 넣고 듣는 게 이 기능의 목적이다.
+// 발음 탭 반복(과 기기 음성 카드 반복)만 멈춘다(위쪽 핸들러). 주머니에 넣고 듣는 게 이 기능의 목적이다.
 document.addEventListener("visibilitychange", () => {
   if (document.hidden || !ab || abPaused) return;
   if (Date.now() - (ab.tick || 0) > AB_STALL_MS) { abResetPlayback(); ab.id = ++abSeq; abLoadItem(); }

@@ -99,7 +99,7 @@ Traefik + Let's Encrypt가 인증서를 자동 발급한다. `*.srv1722311.hstgr
 ## 배포
 
 ```bash
-scp server.py pronounce.py Dockerfile docker-compose.yml hermes:/root/tts/app/
+scp server.py pronounce.py gemini_tts.py set-gemini-key.sh Dockerfile docker-compose.yml hermes:/root/tts/app/
 ssh hermes "cd /root/tts/app && docker compose up -d --build"
 ```
 
@@ -150,6 +150,20 @@ ssh hermes "docker cp /root/tts/prewarm.py english-tts:/tmp/ && \
 
 속도나 기본 음성을 바꾸면 캐시가 전부 무효가 되므로 다시 돌릴 것.
 
+## Gemini Enceladus — 유료 (2026-11-30 추가)
+
+`v=Enceladus`. 모델 `gemini-3.8-flash-lite-tts`, 말투 지시는 `gemini_tts.py` 의 `STYLE`(바꾸면 `STYLE_REV` 도 올린다 = 다시 과금).
+
+- 문장마다 **처음 한 번만** 만들어 저장한다. 저장본 재생은 비용이 없다.
+- 월 상한 `GEMINI_TTS_MONTHLY_USD`(기본 $2). 사용액은 `/root/tts/cache/gemini_usage.json`(음성 길이로 계산한 어림값),
+  `/health` 의 `gemini` 에서 확인한다.
+- 키가 없거나 상한 초과·오류면 무료 `Puck` 으로 대신 내고 `no-store` 로 보낸다.
+- 키 등록: 맥에서 `ssh -t hermes bash /root/tts/app/set-gemini-key.sh` (입력이 화면에 안 보인다). `.env` 를 열어 보지 말 것.
+- **프리워밍에 넣지 말 것** — 듣지 않는 문장까지 과금된다. 앱 「발음」 탭 목록에도 넣지 않았다(자유 입력은 매번 새 과금).
+- 시험: `python3 test_gemini.py` · `python3 test_server_gemini.py`
+- **배포 순서**: 서버 배포 → `/health` 에 `gemini` 확인 → 앱 push. 앱이 먼저면 옛 서버가 Emma 를 1년 캐시로 보낸다.
+- 추가 방어: 전체 시간당 150문장, 동시 2건, 청구됐을 수 있는 실패는 문장당 2번까지(`*.mp3.fail`).
+
 ## 보안
 
 - 공개 엔드포인트다. 인증은 없다 — 앱 소스가 public이라 키를 넣어도 그대로 노출된다.
@@ -157,7 +171,7 @@ ssh hermes "docker cp /root/tts/prewarm.py english-tts:/tmp/ && \
 - 레이트 리밋: 외부 IP당 시간당 80건 **생성**. 캐시 히트는 무제한(CPU를 안 씀).
   VPS 내부(프리워밍·크론)는 면제.
 - 입력 400자 제한.
-- 최악의 경우 피해는 CPU 낭비뿐이다. 과금되는 외부 API를 쓰지 않는 이유이기도 하다.
+- 최악의 경우 피해는 CPU 낭비와, 유료 음성(Enceladus)의 월 상한 금액이다. 그 밖의 음성은 과금되지 않는다.
 
 ## Kokoro-82M (2026-08-19 추가) — 남성 음성 전담
 

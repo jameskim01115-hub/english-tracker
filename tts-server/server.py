@@ -218,6 +218,7 @@ def has_acronym(text):
 
 
 from pronounce import has_food, respell_foods   # 외국어 음식 이름 → 영어식 철자 (2026-11-23)
+import gemini_tts                                 # 유료 음성 Enceladus (2026-11-30)
 
 
 # CORS — 앱 출처만 허용. curl 은 못 막지만 브라우저 오용은 막는다.
@@ -233,6 +234,16 @@ RATE_MAX_AZURE = 400   # IP당 (Azure — 네트워크 호출이라 CPU 부담 �
 RATE_WINDOW = 3600     # 초
 
 os.makedirs(CACHE, exist_ok=True)
+
+# ══════════════ Gemini (유료) ══════════════
+# 속도 설정이 없는 모델이라 앱이 보낸 속도는 무시하고 1.0 으로 고정한다(캐시 키도 하나).
+GEMINI_VOICES = {gemini_tts.VOICE}
+GEMINI_SPEED = 1.0
+# 키가 없거나 월 상한·오류일 때 대신 내는 무료 음성. 로컬 Kokoro 라 비용이 없다.
+GEMINI_FALLBACK = "Puck"
+gemini = gemini_tts.Gemini(
+    CACHE, os.environ.get("GEMINI_TTS_KEY", "").strip(),
+    gemini_tts.parse_cap(os.environ.get("GEMINI_TTS_MONTHLY_USD")))
 
 _rate = {}                        # ip -> deque[timestamp]
 _rate_lock = threading.Lock()
@@ -479,14 +490,19 @@ def cache_key(text, voice, speed, use_ssml):
     # Kokoro + 약어가 든 문장만 키를 바꾼다 — 약어 없는 문장의 기존 캐시는 그대로 쓴다.
     spell = "spell1|" if voice in KOKORO_VOICES and has_acronym(text) else ""
     # 음식 이름이 든 문장만 키를 바꾼다 — 옛 발음 mp3 가 계속 나오지 않게. 나머지 캐시는 그대로다.
-    food = "food1|" if has_food(text) else ""
-    tag = f"{voice}|{speed}|{f'pitch{pitch}|' if pitch else ''}{'ssml|' if use_ssml else ''}{spell}{food}{text}"
+    # Gemini 에는 원문을 보내므로 사전이 바뀌어도 다시 만들지 않는다(= 다시 과금하지 않는다).
+    food = "food1|" if voice not in GEMINI_VOICES and has_food(text) else ""
+    style = f"{gemini_tts.STYLE_REV}|" if voice in GEMINI_VOICES else ""
+    tag = f"{style}{voice}|{speed}|{f'pitch{pitch}|' if pitch else ''}{'ssml|' if use_ssml else ''}{spell}{food}{text}"
     return hashlib.sha1(tag.encode("utf-8")).hexdigest()
 
 
 def synth(text, voice, speed, use_ssml=False):
     """mp3 바이트 반환. 캐시가 있으면 그대로 준다."""
     path = os.path.join(CACHE, f"{cache_key(text, voice, speed, use_ssml)}.mp3")
+    if voice in GEMINI_VOICES:                  # 저장본 확인·중복 방지·상한은 안에서 한다
+        return gemini.cached_or_generate(path, text)
+
     if os.path.exists(path) and os.path.getsize(path) > 0:
         with open(path, "rb") as f:
             return f.read(), True
@@ -508,7 +524,7 @@ def synth(text, voice, speed, use_ssml=False):
                 buf = io.BytesIO()
                 sf.write(buf, np.asarray(audio), sr, format="MP3")
                 data = buf.getvalue()
-        tmp = path + ".tmp"
+        tmp = f"{path}.{threading.get_ident()}.tmp"   # 동시 요청이 같은 임시 파일을 쓰지 않게
         with open(tmp, "wb") as f:
             f.write(data)
         os.replace(tmp, path)
@@ -532,7 +548,7 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Access-Control-Allow-Origin", origin)
             self.send_header("Vary", "Origin")
 
-    def _send(self, code, body, ctype="application/json; charset=utf-8", cache=False):
+    def _send(self, code, body, ctype="application/json; charset=utf-8", cache=False, no_store=False):
         if isinstance(body, str):
             body = body.encode("utf-8")
         self.send_response(code)
@@ -540,6 +556,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         if cache:
             self.send_header("Cache-Control", "public, max-age=31536000, immutable")
+        elif no_store:
+            self.send_header("Cache-Control", "no-store")
         self._cors()
         self.end_headers()
         self.wfile.write(body)
@@ -570,6 +588,7 @@ class Handler(BaseHTTPRequestHandler):
                     "monthly_cap": AZURE_MONTHLY_CHARS if AZURE_KEY else None,
                 },
                 "korean": sorted(KOREAN_VOICES),
+                "gemini": gemini.status(),
                 "kokoro": {
                     "voices": sorted(KOKORO_VOICES),
                     "loaded": _kokoro is not None,
@@ -585,7 +604,8 @@ class Handler(BaseHTTPRequestHandler):
         voice = q.get("v", [DEFAULT_VOICE])[0]
         is_neural = voice in NEURAL_VOICES
         is_kokoro = voice in KOKORO_VOICES
-        if not is_neural and not is_kokoro:
+        is_gemini = voice in GEMINI_VOICES
+        if not is_neural and not is_kokoro and not is_gemini:
             voice = DEFAULT_VOICE      # 옛 Supertonic 선택값(srv:F2 등)도 여기로 떨어진다
             is_neural = True
 
@@ -613,6 +633,9 @@ class Handler(BaseHTTPRequestHandler):
         if voice in KOREAN_VOICES:
             speed = KO_SPEED
 
+        if is_gemini:
+            speed = GEMINI_SPEED
+
         # 캐시에 이미 있으면 레이트 리밋을 적용하지 않는다
         cached = os.path.exists(os.path.join(CACHE, f"{cache_key(text, voice, speed, use_ssml)}.mp3"))
         ip = self.headers.get("X-Forwarded-For", self.client_address[0]).split(",")[0].strip()
@@ -624,12 +647,19 @@ class Handler(BaseHTTPRequestHandler):
 
         try:
             t0 = time.time()
-            data, hit = synth(text, voice, speed, use_ssml)
+            substitute = False
+            try:
+                data, hit = synth(text, voice, speed, use_ssml)
+            except gemini_tts.Unavailable as e:
+                # 대신 낸 음성은 브라우저가 저장하면 안 된다 — 나중에 Gemini 로 만들 수 있어야 한다.
+                print(f"GEMINI 대체({GEMINI_FALLBACK}): {e}", flush=True)
+                substitute, voice = True, GEMINI_FALLBACK
+                data, hit = synth(text, voice, speed, False)
             print(f"{'HIT ' if hit else 'GEN '} {voice}{'/ssml' if use_ssml else ''} "
                   f"{time.time()-t0:.2f}s {len(data)}B "
                   f"ip={ip}{'(internal)' if is_internal(ip) else ''} "
                   f"{text[:50]!r}", flush=True)
-            self._send(200, data, "audio/mpeg", cache=True)
+            self._send(200, data, "audio/mpeg", cache=not substitute, no_store=substitute)
         except Exception as e:
             print(f"ERROR: {voice} {e}", flush=True)
             self._send(500, json.dumps({"error": "synthesis failed"}))

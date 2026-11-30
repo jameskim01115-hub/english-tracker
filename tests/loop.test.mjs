@@ -9,7 +9,7 @@ const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
 const script = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)]
   .map(m => m[1]).sort((a, b) => b.length - a.length)[0];
 
-function loadApp() {
+function loadApp({ keepBake = false } = {}) {
   const stub = new Proxy(function () {}, {
     get: (t, k) => k === Symbol.toPrimitive ? () => ""
       : k === "then" ? undefined
@@ -40,7 +40,7 @@ function loadApp() {
   vm.runInContext(script, ctx);
   const run = code => vm.runInContext(code, ctx);
   // 가짜 오디오·서버 음성·WAV 굽기
-  run(`
+  if (!keepBake) run(`
     var built = [], spoken = [];
     audioEl = { loop: false, src: "", paused: true, play() { this.paused = false; return Promise.resolve(); }, pause() { this.paused = true; } };
     voiceKey = () => SRV_PREFIX + "emma";
@@ -151,4 +151,17 @@ test("카드 반복만 써도 잠금화면 조작을 등록한다", async () => 
   app.start(1);
   await app.tick();
   assert.equal(app.run("inits"), 1);
+});
+
+test("굽기용 음성 요청은 재생용과 다른 주소를 쓴다 (재생용 저장본은 CORS 에 막힌다)", async () => {
+  const app = loadApp({ keepBake: true });
+  app.run(`var urls = []; voiceKey = () => SRV_PREFIX + "Emma";
+    abGetCtx = () => ({ sampleRate: 10, decodeAudioData: async () => ({}) });
+    fetch = async u => { urls.push(u); return { ok: false }; };
+    audioEl = { play: () => Promise.resolve(), pause() {} };
+    speakServer("I live here.", "Emma", null);`);
+  await app.run(`abBuildBlob([{ t: "I live here.", gap: 300 }])`);
+  assert.equal(app.run("urls.length"), 1);
+  assert.notEqual(app.run("urls[0]"), app.run("audioEl.src"));
+  assert.ok(app.run("urls[0]").startsWith(app.run("audioEl.src")));
 });

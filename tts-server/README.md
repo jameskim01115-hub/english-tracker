@@ -159,6 +159,10 @@ ssh hermes "docker cp /root/tts/prewarm.py english-tts:/tmp/ && \
   `/health` 의 `gemini` 에서 확인한다.
 - 키가 없거나 상한 초과·오류면 무료 `Puck` 으로 대신 내고 `no-store` 로 보낸다.
 - 키 등록: 맥에서 `ssh -t hermes bash /root/tts/app/set-gemini-key.sh` (입력이 화면에 안 보인다). `.env` 를 열어 보지 말 것.
+- **구글 제한: 하루 100건**(Tier 1, 2026-11-30 확인). 직접 듣기와 함께 쓴다.
+- 하루 분할 생성(승인된 카드 문장만): `prewarm_gemini.py` 를 `/root/tts/cache/prewarm/daily.py` 로 두고
+  `/etc/cron.d/english-tts-prewarm` 이 매일 08:10 UTC 에 70건. 로그 `/var/log/english-tts-prewarm.log`.
+  `left=0` 이면 cron 파일을 지운다. 시험 `python3 test_prewarm_gemini.py`.
 - **프리워밍에 넣지 말 것** — 듣지 않는 문장까지 과금된다. 앱 「발음」 탭 목록에도 넣지 않았다(자유 입력은 매번 새 과금).
 - 시험: `python3 test_gemini.py` · `python3 test_server_gemini.py`
 - **배포 순서**: 서버 배포 → `/health` 에 `gemini` 확인 → 앱 push. 앱이 먼저면 옛 서버가 Emma 를 1년 캐시로 보낸다.

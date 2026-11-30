@@ -45,7 +45,7 @@ with tempfile.TemporaryDirectory() as d:
     body = calls[0]
     check("모델·음성·말투 고정", body["model"] == "gemini-3.8-flash-lite-tts"
           and body["generation_config"]["speech_config"] == [{"voice": "Enceladus"}]
-          and "low relaxed chest register" in json.dumps(body))
+          and "making light small talk with a coworker" in json.dumps(body) and g.STYLE_REV == "g2")
     spent = eng.status()["spent_usd"]
     check("사용액은 음성 길이로 계산 (4초 = 100토큰 x $6/M)", 0.0006 <= spent < 0.0008)
     check("사용액은 파일에 남아 재시작 뒤에도 유지", make(d, None).status()["spent_usd"] == spent)

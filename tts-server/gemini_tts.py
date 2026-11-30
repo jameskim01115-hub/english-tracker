@@ -22,11 +22,11 @@ from collections import deque
 URL = "https://generativelanguage.googleapis.com/v1beta/interactions"
 MODEL = "gemini-3.8-flash-lite-tts"
 VOICE = "Enceladus"
-STYLE = ("adult American man with a deep voice, natural everyday conversation, "
-         "stays in a low relaxed chest register the whole time, even calm intonation "
-         "without rising pitch, natural connected speech, normal speed, not reading aloud")
+# 2026-11-30 Patrick: 처음 고른 낮은 톤(g1)보다 이 「동료와 가벼운 대화」가 더 명확하게 들린다 → g2.
+STYLE = ("adult American man with a low-pitched voice, making light small talk with a coworker, "
+         "natural connected speech and reductions, normal conversational speed, not reading aloud")
 # 말투 지시를 바꾸면 이 값을 올린다 — 캐시 키에 들어가 새로 만들어진다(= 다시 과금).
-STYLE_REV = "g1"
+STYLE_REV = "g2"
 
 DEFAULT_CAP_USD = 2.0
 RETRY_AFTER = datetime.timedelta(minutes=10)

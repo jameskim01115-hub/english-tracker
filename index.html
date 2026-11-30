@@ -1292,7 +1292,7 @@ const COL_DEL = "english_deleted";
 // 배포할 때마다 바꾼다. 실행 중인 페이지가 최신인지 판별하는 유일한 근거다.
 // GitHub Pages가 max-age=600을 보내고 iOS Safari는 그보다 더 오래 들고 있어서,
 // "고쳤는데 왜 그대로냐"가 반복됐다. 이 값으로 감지해 새로고침을 띄운다.
-const BUILD = "2026-11-30-04";
+const BUILD = "2026-11-30-05";
 
 // Supertonic 3 TTS 릴레이 (Hostinger VPS). iOS Safari가 프리미엄 음성을 웹에 주지 않아
 // 아이폰에서 기계음밖에 못 쓰던 문제를 서버 생성 mp3로 해결한다. 실패하면 기기 음성으로 폴백.
@@ -4162,9 +4162,13 @@ function exprCard(e, mode, dir) {
   card.innerHTML = html;
 
   // ── events ──
+  let openBefore = false;   // 더블·트리플클릭(단어·문장 선택)의 첫 클릭이 접은 것을 되돌린다
   card.addEventListener("click", ev => {
     if (ev.target.closest("button") || ev.target.closest("[data-say]") ||
         ev.target.closest("input")) return;
+    if (ev.detail > 1) { card.classList.toggle("open", openBefore); return; }
+    if (isDragClick(ev, card)) return;   // 글자를 끌어 고르는 중에는 접지 않는다
+    openBefore = card.classList.contains("open");
     card.classList.toggle("open");
   });
   card.querySelectorAll("[data-say]").forEach(el => {
@@ -5633,11 +5637,33 @@ document.querySelectorAll("#dirSeg button").forEach(b => {
 });
 paintDir();
 
+// ── 드래그와 클릭 구분 (2026-11-30) ──
+// 문장을 끌어 복사하려 하면 손을 떼는 순간이 클릭이 돼 카드가 접히고,
+// 창 밖에서 떼면 창이 닫혔다. 누른 자리를 기억해 두고 구분한다.
+const DRAG_PX = 8;
+let lastDown = null;
+document.addEventListener("pointerdown", ev => {
+  lastDown = { target: ev.target, x: ev.clientX, y: ev.clientY };
+}, true);
+function isDragClick(ev, el) {
+  if (lastDown && Math.hypot(ev.clientX - lastDown.x, ev.clientY - lastDown.y) > DRAG_PX) return true;
+  const sel = window.getSelection && window.getSelection();
+  return !!sel && !sel.isCollapsed && el.contains(sel.anchorNode);
+}
+// 바깥을 눌러 닫기 — **누르기 시작한 곳도 바깥일 때만**.
+function closeOnBackdrop(bg) {
+  bg.addEventListener("click", ev => {
+    if (ev.target !== bg || (lastDown && lastDown.target !== bg)) return;
+    bg.classList.remove("show");
+  });
+}
+// ── 드래그와 클릭 구분 끝
+
 // ═══════════════ 직접 추가 ═══════════════
 const modalBg = document.getElementById("modalBg");
 document.getElementById("addBtn").onclick = () => { modalBg.classList.add("show"); document.getElementById("mExpr").focus(); };
 document.getElementById("mCancel").onclick = () => modalBg.classList.remove("show");
-modalBg.addEventListener("click", e => { if (e.target === modalBg) modalBg.classList.remove("show"); });
+closeOnBackdrop(modalBg);
 document.getElementById("mSave").onclick = async () => {
   const expr = document.getElementById("mExpr").value.trim();
   const pron = document.getElementById("mPron").value.trim();
@@ -6451,7 +6477,7 @@ function openSpeakSheet() {
   spBg.classList.add("show");
 }
 document.getElementById("spClose").onclick = () => spBg.classList.remove("show");
-spBg.addEventListener("click", ev => { if (ev.target === spBg) spBg.classList.remove("show"); });
+closeOnBackdrop(spBg);
 document.getElementById("spCopy").onclick = async () => {
   toast(await copyText(speakStarter()) ? "복사했어요 — ChatGPT 에 붙여넣으세요" : "복사 실패 — 다시 눌러주세요");
 };
@@ -6477,7 +6503,7 @@ document.getElementById("spDone").onclick = async () => {
 
 document.getElementById("impCancel").onclick = () => impBg.classList.remove("show");
 document.getElementById("impBack").onclick = () => impShow(false);
-impBg.addEventListener("click", ev => { if (ev.target === impBg) impBg.classList.remove("show"); });
+closeOnBackdrop(impBg);
 
 document.getElementById("impParse").onclick = async () => {
   // **가져오기 직전에 버전을 확인한다.** 탭을 며칠 열어두면 페이지는 낡은 채로 살아 있고,
@@ -6793,7 +6819,7 @@ document.getElementById("edBack").onclick = openEditPicker;
 const ED_BOXES = ["edExpr", "edRhythm", "edPron", "edMean", "edChunk"];
 function edGrow(el) { el.style.height = "auto"; el.style.height = (el.scrollHeight + 2) + "px"; }
 ED_BOXES.forEach(id => document.getElementById(id).addEventListener("input", ev => edGrow(ev.target)));
-edBg.addEventListener("click", ev => { if (ev.target === edBg) edBg.classList.remove("show"); });
+closeOnBackdrop(edBg);
 
 document.getElementById("edSave").onclick = async () => {
   const e = edTarget;

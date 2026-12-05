@@ -47,7 +47,7 @@ for v in ("Sadaltager", "Algenib"):
     get(f"/tts?t=Hello&v={v}&s=0.9")
     get(f"/tts?t=Hello&v={v}&s=0.9")
 check("새 두 목소리도 한 번씩만 만들고 저장한다", calls == ["Sadaltager", "Algenib"])
-check("목소리마다 저장본이 다르다", len({s.cache_key("Hi.", v, 1.0, False) for v in s.GEMINI_VOICES}) == 3)
+check("목소리마다 저장본이 다르다", len({s.cache_key("Hi.", v, 1.0, False) for v in s.GEMINI_VOICES}) == 4)
 check("Enceladus 저장본 이름은 그대로", s.cache_key("Hi.", "Enceladus", 1.0, False) == __import__("hashlib").sha1(b"g1|Enceladus|1.0|Hi.").hexdigest())
 srv.shutdown()
 print("fails:", fails)

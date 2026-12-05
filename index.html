@@ -1292,7 +1292,7 @@ const COL_DEL = "english_deleted";
 // 배포할 때마다 바꾼다. 실행 중인 페이지가 최신인지 판별하는 유일한 근거다.
 // GitHub Pages가 max-age=600을 보내고 iOS Safari는 그보다 더 오래 들고 있어서,
 // "고쳤는데 왜 그대로냐"가 반복됐다. 이 값으로 감지해 새로고침을 띄운다.
-const BUILD = "2026-12-05-02";
+const BUILD = "2026-12-05-03";
 
 // Supertonic 3 TTS 릴레이 (Hostinger VPS). iOS Safari가 프리미엄 음성을 웹에 주지 않아
 // 아이폰에서 기계음밖에 못 쓰던 문제를 서버 생성 mp3로 해결한다. 실패하면 기기 음성으로 폴백.
@@ -1329,6 +1329,8 @@ const SRV_VOICES = [
 const VOICE_REMAP = { PuckLow: "Puck", AndrewLow: "Andrew", Christopher: "Andrew", Steffan: "Andrew" };
 const SRV_PREFIX = "srv:";
 const DEFAULT_SRV_VOICE = SRV_PREFIX + "Enceladus";
+// 「질문 · 상황」 🔊 는 설정과 상관없이 이 목소리다 (2026-12-05) — 혼자 묻고 답하는 느낌을 없앤다. 설정 목록에 넣지 말 것.
+const QUESTION_VOICE = "Erinome";
 
 // 기본값을 바꿔도 `localStorage.et_voice` 에 저장된 예전 선택이 이긴다 —
 // 그대로 두면 Patrick 기기는 계속 Supertonic 이 나온다(실제로 그랬다).
@@ -2273,8 +2275,12 @@ function speak(text, btn) {
   stopSayLoop();   // 발음 탭에서 돌던 반복도 같이 — 두 소리가 겹치면 안 된다
   playOnce(text, btn);
 }
-function playOnce(text, btn, onEnd) {
-  const k = voiceKey();
+// 버튼이 목소리를 지정하면(질문) 그 서버 음성, 아니면 설정에서 고른 음성.
+function voiceFor(btn) {
+  const v = btn && btn.dataset && btn.dataset.voice;
+  return v ? SRV_PREFIX + v : voiceKey();
+}
+function playOnce(text, btn, onEnd, k = voiceFor(btn)) {
   if (k.startsWith(SRV_PREFIX)) speakServer(text, k.slice(SRV_PREFIX.length), btn, onEnd);
   else speakDevice(text, btn, onEnd);
 }
@@ -2377,9 +2383,9 @@ function tapSpeak(btn) {
 
 function loopPlay(id) {
   if (!loop || loop.id !== id) return;
-  if (loop.mode !== 0 && !loop.noBake && voiceKey().startsWith(SRV_PREFIX)) { loopBake(id); return; }
+  if (loop.mode !== 0 && !loop.noBake && voiceFor(loop.btn).startsWith(SRV_PREFIX)) { loopBake(id); return; }
   // 「그냥 재생」은 예전 🔊 처럼 버튼에 파란 불(.on)을 준다. 반복 모드는 이미 색이 있어 넘기지 않는다.
-  playOnce(loop.text, loop.mode === 0 ? loop.btn : null, ms => loopNext(id, ms));
+  playOnce(loop.text, loop.mode === 0 ? loop.btn : null, ms => loopNext(id, ms), voiceFor(loop.btn));
 }
 
 // ── 잠금화면에서도 도는 카드 반복 (2026-11-30) ─────────────────────────
@@ -2393,7 +2399,8 @@ async function loopBake(id) {
   loop.baking = true;
   const gap = loop.mode === 1 ? LOOP_SHADOW_GAP_MS : "follow";
   const timeout = setTimeout(() => loopFallback(id), LOOP_BAKE_TIMEOUT_MS);
-  const built = await abBuildBlob([{ t: loop.text, gap, tail: true }]).catch(() => null);
+  const v = loop.btn.dataset && loop.btn.dataset.voice;
+  const built = await abBuildBlob([{ t: loop.text, gap, tail: true, v }]).catch(() => null);
   clearTimeout(timeout);
   // 그 사이 껐거나, 시간 초과로 이미 타이머 방식이 돌고 있으면 늦게 온 파일은 버린다.
   if (!loop || loop.id !== id || loop.noBake) { if (built) URL.revokeObjectURL(built.url); return; }
@@ -2428,7 +2435,7 @@ function loopFallback(id) {
   loop.baked = false;
   loop.baking = false;
   if (document.hidden) { stopLoop(); return; }
-  playOnce(loop.text, null, ms => loopNext(id, ms));
+  playOnce(loop.text, null, ms => loopNext(id, ms), voiceFor(loop.btn));
 }
 
 function dropLoopBlob(clearMedia) {
@@ -2488,8 +2495,9 @@ function isFullSentence(s) {
 // 카드의 🔊 버튼. **버튼은 하나뿐이다** — 전체 문장이면 `data-cyc` 를 붙여 탭마다
 // 재생 → 쉐도잉 → 따라 말하기 → 끔 으로 돈다 (CSS `.spk` 주석 참조).
 // `plain()` 을 거친 텍스트는 끝 화살표가 사라질 수 있어, 그런 곳은 원문으로 판정해 `loopable` 을 넘긴다.
-function spkBtn(text, sm, loopable = isFullSentence(text)) {
+function spkBtn(text, sm, loopable = isFullSentence(text), voice = "") {
   return `<button class="spk${sm ? " sm" : ""}" data-say="${esc(text)}"${loopable ? ` data-cyc="1"` : ""}` +
+    (voice ? ` data-voice="${esc(voice)}"` : "") +
     ` title="${loopable ? "듣기 · 다시 누르면 반복" : "듣기"}">🔊</button>`;
 }
 
@@ -2618,7 +2626,7 @@ function abWavPieces(pieces, sr) {
 // steps(표현 하나 분량)를 통째로 이어붙인 WAV blob URL + 구간 표시(marks)로 만든다.
 // marks 는 진행 표시(`abPaint`)가 지금 몇 번째 회차인지 알 수 있게 하는 시간 경계다.
 async function abBuildBlob(steps) {
-  const k = voiceKey();
+  const k = steps[0] && steps[0].v ? SRV_PREFIX + steps[0].v : voiceKey();
   if (!k.startsWith(SRV_PREFIX)) return null;   // 기기 음성은 오디오 바이트를 못 받아온다
   const ctx = abGetCtx();
   if (!ctx) return null;
@@ -3973,7 +3981,7 @@ function exprCard(e, mode, dir) {
         ${e.question
           ? `<div class="expr-row">
                <div class="blk-mean">${rhythmHtml(e.question)}</div>
-               ${spkBtn(plain(e.question), true, isFullSentence(e.question))}
+               ${spkBtn(plain(e.question), true, isFullSentence(e.question), QUESTION_VOICE)}
              </div>`
           : `<div class="blk-mean">${esc(e.questionKo)}</div>`}
         ${e.question && e.questionKo ? `<div class="legend">${esc(e.questionKo)}</div>` : ""}</div>`

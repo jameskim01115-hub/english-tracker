@@ -166,8 +166,9 @@ check("Sadaltager 는 낮은 톤 지시", body["generation_config"]["speech_conf
 body = g.request_body("Hi.", "Algenib")
 check("Algenib 은 담백한 일상 대화 지시", "relaxed, not reading aloud, not acting" in json.dumps(body)
       and "lively" not in json.dumps(body) and "chest register" not in json.dumps(body))
-check("말투 판은 목소리마다 — Algenib 만 새로", g.STYLE_REVS == {"Enceladus": "g1", "Sadaltager": "g1", "Algenib": "a2"})
-check("유료 음성은 셋", set(g.VOICES) == {"Enceladus", "Sadaltager", "Algenib"})
+check("말투 판은 목소리마다 — Algenib 만 새로", g.STYLE_REVS == {"Enceladus": "g1", "Sadaltager": "g1", "Algenib": "a2", "Erinome": "q1"})
+check("답변 음성 셋과 질문 음성 하나", set(g.VOICES) == {"Enceladus", "Sadaltager", "Algenib", "Erinome"})
+check("질문 음성은 여자 대화톤", "American woman" in g.VOICES["Erinome"])
 check("기본 상한은 5달러", g.DEFAULT_CAP_USD == 5 and g.parse_cap("") == 5)
 with tempfile.TemporaryDirectory() as d:
     sent = []

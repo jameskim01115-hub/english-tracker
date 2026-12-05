@@ -165,3 +165,21 @@ test("굽기용 음성 요청은 재생용과 다른 주소를 쓴다 (재생용
   assert.notEqual(app.run("urls[0]"), app.run("audioEl.src"));
   assert.ok(app.run("urls[0]").startsWith(app.run("audioEl.src")));
 });
+
+test("질문 버튼은 고른 음성과 상관없이 고정 음성으로 재생·반복한다", async () => {
+  const app = loadApp({ keepBake: true });
+  app.run(`var urls = []; voiceKey = () => "device-voice";
+    abGetCtx = () => ({ sampleRate: 10, decodeAudioData: async () => ({}) });
+    fetch = async u => { urls.push(u); return { ok: false }; };
+    audioEl = { play: () => Promise.resolve(), pause() {} };
+    var qbtn = { dataset: { voice: QUESTION_VOICE }, classList: { add() {}, remove() {} } };`);
+  assert.equal(app.run("voiceFor(qbtn)"), "srv:Erinome");
+  assert.equal(app.run("voiceFor(null)"), "device-voice");
+  app.run(`playOnce("How are you?", qbtn)`);
+  assert.match(app.run("audioEl.src"), /v=Erinome&/);
+  await app.run(`abBuildBlob([{ t: "How are you?", gap: 300, v: QUESTION_VOICE }])`);
+  assert.match(app.run("urls[0]"), /v=Erinome&/);
+  assert.match(app.run(`spkBtn("How are you?", true, true, QUESTION_VOICE)`), /data-voice="Erinome"/);
+  assert.doesNotMatch(app.run(`spkBtn("Hi.", true)`), /data-voice/);
+  assert.match(html, /spkBtn\(plain\(e\.question\), true, isFullSentence\(e\.question\), QUESTION_VOICE\)/);
+});

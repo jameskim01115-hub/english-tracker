@@ -220,6 +220,9 @@ class Gemini:
                     self._request(path, text, voice)     # 성공해야만 저장본이 바뀐다
                 with open(path + ".prev", "wb") as f:    # 백업은 바뀐 뒤에 — 실패가 백업을 덮지 않게
                     f.write(old)
+                if not os.path.exists(path + ".orig"):   # 처음 녹음은 한 번만 보관 — 반복 호출이 없애지 못하게
+                    with open(path + ".orig", "wb") as f:
+                        f.write(old)
             except OSError as e:
                 raise Unavailable(f"file error: {type(e).__name__}") from e
             except Unavailable as e:

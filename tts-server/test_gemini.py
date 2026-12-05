@@ -193,6 +193,14 @@ with tempfile.TemporaryDirectory() as d:
     check("횟수는 재시작 뒤에도 유지", "limit" in raises(lambda: make(d, None).regenerate(p, "Hi.", "Algenib")))
 
 with tempfile.TemporaryDirectory() as d:
+    eng = make(d, lambda b, k: REPLY)
+    p = os.path.join(d, "a.mp3")
+    open(p, "wb").write(b"FIRST")
+    eng.regenerate(p, "Hi.", "Algenib")
+    eng.regenerate(p, "Hi.", "Algenib")
+    check("몇 번을 다시 만들어도 처음 녹음은 남는다", open(p + ".orig", "rb").read() == b"FIRST")
+
+with tempfile.TemporaryDirectory() as d:
     def refuse(b, k):
         raise urllib.error.HTTPError("u", 429, "limit", {}, None)
 

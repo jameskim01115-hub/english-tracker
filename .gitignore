@@ -10,3 +10,4 @@ korean-phonetic-guide-v3.4.pdf
 # 서버 비밀값
 .env
 .env.tmp
+.gstack/

@@ -1301,7 +1301,7 @@ const COL_DEL = "english_deleted";
 // 배포할 때마다 바꾼다. 실행 중인 페이지가 최신인지 판별하는 유일한 근거다.
 // GitHub Pages가 max-age=600을 보내고 iOS Safari는 그보다 더 오래 들고 있어서,
 // "고쳤는데 왜 그대로냐"가 반복됐다. 이 값으로 감지해 새로고침을 띄운다.
-const BUILD = "2026-12-05-08";
+const BUILD = "2026-12-05-09";
 
 // Supertonic 3 TTS 릴레이 (Hostinger VPS). iOS Safari가 프리미엄 음성을 웹에 주지 않아
 // 아이폰에서 기계음밖에 못 쓰던 문제를 서버 생성 mp3로 해결한다. 실패하면 기기 음성으로 폴백.
@@ -2785,7 +2785,9 @@ function abPool(cat) {
   const def = AB_CATS.find(c => c.id === cat) || AB_CATS[0];
   const scope = scopeOf("ab");
   const list = def.id === "today"
-    ? [...(scope === CAT_DRILL ? [] : [...dueItems(), ...newItems()]),
+    ? [...(scope === CAT_DRILL ? [] : [...dueItems(),
+       // 오늘 가져온 회화는 복습이 내일이라도 당일에 들을 수 있어야 한다.
+       ...noteCards().filter(e => e.fresh), ...newItems()]),
        ...(scope === CAT_NOTE ? [] : expressions.filter(e => isDrill(e) && !isDrillGraduated(e)))]
     : expressions.filter(e => inScope(e, scope) && abMatch(def, e)).sort((a, b) =>
         (isStudied(a) ? 1 : 0) - (isStudied(b) ? 1 : 0)
@@ -4180,7 +4182,7 @@ function exprCard(e, mode, dir) {
     html += `<div class="fc-btns">
       <button class="btn-again">몰라<small>1단계로</small></button>
       <button class="btn-hard">애매<small>짧게 다시</small></button>
-      <button class="btn-good">알아<small>다음 단계</small></button>
+      <button class="btn-good">알아<small>${e.fresh ? "7일 뒤 확인" : "다음 단계"}</small></button>
     </div>`;
   } else if (mode === "drill") {
     html += `<div class="fc-btns">
@@ -4511,16 +4513,25 @@ function dueItems() {
 // 실측(Firestore): 진행 중 224개·남은 복습 약 350회, 11/5 부터 하루 10개 이하로 자연 감소.
 // 모의 계산상 10 에서도 밀린 복습은 평균 1개 미만이고, 새 표현 유입은 하루 약 1.4→0.9개로 준다.
 // NEW_CAP_MAX(3)는 그대로 둔다 — 3 이든 2 든 결과가 거의 같았다.
-const DAILY_CAP = 10;
+// 2026-12-05 Patrick 이 10→12 로 올렸다. 같은 날부터 이 상한은 「예전 복습」에만 적용한다 —
+// 갓 가져온 회화(`fresh`)는 상한 없이 다음 날 전부 나온다.
+const DAILY_CAP = 12;
+
+// 「어제 회화」와 「예전 복습」. `fresh` = 회화 노트에서 가져와 아직 첫 확인을 안 한 카드.
+function freshItems() {
+  return dueItems().filter(e => e.fresh)
+    .sort((a, b) => (a.learnedDate || "").localeCompare(b.learnedDate || ""));
+}
+function oldItems() { return dueItems().filter(e => !e.fresh); }
 
 function planRebalance() {
-  const due = dueItems();
+  const due = oldItems();
   if (due.length <= DAILY_CAP) return [];
 
   // 오늘 이후 날짜별 예약 수
   const load = {};
   noteCards()
-    .filter(e => isStudied(e) && !isGraduated(e) && e.nextReview && e.nextReview > today)
+    .filter(e => !e.fresh && isStudied(e) && !isGraduated(e) && e.nextReview && e.nextReview > today)
     .forEach(e => { load[e.nextReview] = (load[e.nextReview] || 0) + 1; });
 
   const moves = [];
@@ -4586,10 +4597,10 @@ const NEW_CAP_MAX = 3;
 // 1개만 됐다(2026-09-16 Patrick 「3개가 안 된다」). 몫은 **배울 표현을 복습으로 넘기는 개수**다.
 // 직접 추가한 표현이 늘린 복습 부하는 다음 날부터 `dueItems()` 로 `newCapToday()` 에 반영된다.
 function studiedToday() {
-  return noteCards().filter(e => e.studiedAt === today && e.source !== "manual").length;
+  return noteCards().filter(e => e.studiedAt === today && e.source !== "manual" && !e.fresh).length;
 }
 function newCapToday() {
-  const due = dueItems().length;
+  const due = oldItems().length;
   if (due > DAILY_CAP) return 0;
   return Math.max(0, Math.min(NEW_CAP_MAX, Math.floor((DAILY_CAP - due) / 2)));
 }
@@ -4601,10 +4612,10 @@ function newLeftToday() {
 function updateNewCap() {
   const el = document.getElementById("newCapNote");
   if (!el) return;
-  const due = dueItems().length, left = newLeftToday(), cap = newCapToday();
+  const due = oldItems().length, left = newLeftToday(), cap = newCapToday();
   let msg;
   if (due > DAILY_CAP) {
-    msg = `복습 ${due}개가 대기 중입니다 — 오늘 복습을 끝내면 새 표현이 열립니다`;
+    msg = `오늘 예전 복습을 끝내면 새 표현이 열립니다`;
   } else if (cap === 0) {
     msg = `복습 ${due}개를 끝내면 새 표현이 열립니다`;
   } else if (left > 0) {
@@ -4634,8 +4645,6 @@ async function balanceReviews() {
   });
   try {
     await batch.commit();
-    const last = moves[moves.length - 1].to;
-    toast(`복습 ${moves.length}건을 ${last}까지 나눠 배치했습니다`);
     renderDue(); updateDots(); updateNewCap(); saveCache();
   } catch (err) {
     console.error(err);
@@ -4644,14 +4653,15 @@ async function balanceReviews() {
 }
 function renderDue() {
   const scope = scopeOf("review");
-  const due = scope === CAT_DRILL ? [] : dueItems();
+  const fresh = scope === CAT_DRILL ? [] : freshItems();
+  const old = scope === CAT_DRILL ? [] : oldItems().slice(0, DAILY_CAP);   // 밀린 개수는 보이지 않는다
+  const due = [...fresh, ...old];
   const drills = scope === CAT_NOTE ? [] : drillQueue();
   const box = document.getElementById("dueList");
-  const dueTxt = !due.length ? ""
-    : due.length > DAILY_CAP ? `${due.length}개 중 오늘 ${DAILY_CAP}개`
-    : `${due.length}개 대기 중`;
-  document.getElementById("dueCount").textContent =
-    [dueTxt, drills.length ? `드릴 ${drills.length}개` : ""].filter(Boolean).join(" · ");
+  document.getElementById("dueCount").textContent = [
+    fresh.length ? `어제 회화 ${fresh.length}개` : "",
+    old.length ? `예전 복습 ${old.length}개` : "",
+    drills.length ? `드릴 ${drills.length}개` : ""].filter(Boolean).join(" · ");
   if (scope === CAT_DRILL && !drills.length) {
     const next = drillNextDue();
     box.innerHTML = `<div class="empty"><b>오늘 풀 실수 드릴이 없습니다.</b><br>${next
@@ -4669,10 +4679,13 @@ function renderDue() {
     return;
   }
   box.innerHTML = "";
-  due.slice(0, DAILY_CAP).forEach(e => box.appendChild(exprCard(e, "review", revDir)));
-  if (due.length > DAILY_CAP) {
-    box.insertAdjacentHTML("beforeend",
-      `<div class="empty" style="margin-top:4px">나머지 ${due.length - DAILY_CAP}개는 다음 날로 나눠 배치됩니다.</div>`);
+  for (const [label, items] of [["어제 회화", fresh], ["예전 복습", old]]) {
+    if (!items.length) continue;
+    box.insertAdjacentHTML("beforeend", `<div class="date-sep">${label} · ${items.length}개</div>`);
+    items.forEach(e => box.appendChild(exprCard(e, "review", revDir)));
+  }
+  if (drills.length && due.length) {
+    box.insertAdjacentHTML("beforeend", `<div class="date-sep">실수 드릴 · ${drills.length}개</div>`);
   }
   drills.forEach(e => box.appendChild(exprCard(e, "drill", "ko2en")));   // 직접 말해야 진도가 된다
 }
@@ -4691,8 +4704,12 @@ function renderPractice() {
   toast({ ko2en: "한→영 연습 시작", en2ko: "영→한 연습 시작", q2en: "질문 연습 시작" }[revDir] || "연습 시작");
 }
 
-async function grade(e, kind, card) {
-  if (!canWrite()) return;
+// 채점 → 다음 단계·복습일 (저장하지 않는다).
+function nextStep(e, kind) {
+  // 갓 가져온 회화를 첫 확인에서 바로 「알아」 → 7일 뒤 한 번 더 보고 끝낸다.
+  if (e.fresh && kind === "good") {
+    return { stage: INTERVALS.length - 1, nextReview: addDays(today, 7) };
+  }
   let stage = e.stage || 0;
   let next;
   if (kind === "good") {
@@ -4714,15 +4731,23 @@ async function grade(e, kind, card) {
     stage = Math.max(0, stage - 1);
     next = addDays(today, 1);
   }
+  return { stage, nextReview: next };
+}
+
+async function grade(e, kind, card) {
+  if (!canWrite()) return;
+  const wasFresh = !!e.fresh;
+  const { stage, nextReview: next } = nextStep(e, kind);
+  if (wasFresh) e.fresh = false;
   e.stage = stage; e.nextReview = next;
   haptic(kind === "good" ? 40 : 25);
   fadeOut(card, () => { renderDue(); renderDist(); updateDots(); updateNewCap(); });
   if (kind === "good" && stage >= INTERVALS.length) toast("🏆 완전 습득! 이 표현은 졸업했습니다");
-  else if (kind === "good") toast(`${INTERVALS[stage]}일 뒤 다시 (${next})`);
+  else if (kind === "good") toast(`${daysBetween(today, next)}일 뒤 다시 (${next})`);
   else if (kind === "hard") toast(`단계 올림 · ${daysBetween(today, next)}일 뒤 다시`);
   else toast(`${stage + 1}단계로 후퇴 · 내일 다시`);
   saveCache();
-  await saveExpr(e.id, { stage, nextReview: next });
+  await saveExpr(e.id, { stage, nextReview: next, ...(wasFresh ? { fresh: false } : {}) });
 }
 
 // ═══════════════ 단계별 현황 ═══════════════
@@ -5653,7 +5678,7 @@ async function ensureAllLoaded() {
 
 // ═══════════════ 탭 배지 ═══════════════
 function updateDots() {
-  const n = newItems().length, d = dueItems().length;
+  const n = newItems().length, d = freshItems().length + Math.min(oldItems().length, DAILY_CAP);
   const dn = document.getElementById("dotNew"), dd = document.getElementById("dotDue");
   dn.textContent = n > 99 ? "99+" : n; dn.classList.toggle("show", n > 0);
   dd.textContent = d > 99 ? "99+" : d; dd.classList.toggle("show", d > 0);
@@ -6303,7 +6328,8 @@ function buildImportDoc(it, category, trackFields) {
     source: SRC_REVIEW, slot: "", learnedDate: it.learnedDate,
     ...(category === CAT_DRILL
       ? { category: CAT_DRILL, studied: true, stage: INTERVALS.length, nextReview: GRADUATED }
-      : { stage: 0, nextReview: addDays(today, INTERVALS[0]) }),
+      : { studied: true, studiedAt: today, fresh: true, stage: 0,
+          nextReview: addDays(today, INTERVALS[0]) }),
   };
 }
 // 중복은 **같은 카테고리 안에서만** 본다 — 드릴 붙여넣기가 복습 카드를 덮어쓰면 안 된다.
@@ -6769,7 +6795,8 @@ document.getElementById("impSave").onclick = async () => {
            updated.length ? `${updated.length}개 갱신` : "",
            reopened.length ? `졸업 ${reopened.length}장 다시 열림` : ""].filter(Boolean).join(" · ")
           + (picked[0].category === CAT_DRILL
-            ? " — 「복습」 탭 「실수 드릴」에서 훈련하세요" : " — 「오늘」 탭에서 학습 체크하세요"));
+            ? " — 「복습」 탭 「실수 드릴」에서 훈련하세요"
+            : added.length ? " — 내일 「복습」 탭 「어제 회화」에 나옵니다" : ""));
     rerenderActive();
   } catch (err) {
     console.error(err);

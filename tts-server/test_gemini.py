@@ -176,5 +176,33 @@ with tempfile.TemporaryDirectory() as d:
     eng.cached_or_generate(os.path.join(d, "a.mp3"), "Hi.", "Algenib")
     check("고른 목소리로 만든다", sent == ["Algenib"])
 
+with tempfile.TemporaryDirectory() as d:
+    replies = [REPLY]
+    calls = []
+    eng = make(d, lambda b, k: calls.append(1) or replies[0])
+    p = os.path.join(d, "a.mp3")
+    open(p, "wb").write(b"OLD")
+    left = eng.regenerate(p, "Hi.", "Algenib")
+    check("다시 만들면 새 음성으로 바꾸고 이전 것은 남긴다",
+          open(p, "rb").read() == b"MP3RIFF" and open(p + ".prev", "rb").read() == b"OLD" and left == g.REGEN_PER_DAY - 1)
+    check("저장본이 없으면 다시 만들지 않는다", raises(lambda: eng.regenerate(os.path.join(d, "no.mp3"), "Hi.", "Algenib")) == "no cached audio"
+          and len(calls) == 1)
+    for _ in range(g.REGEN_PER_DAY + 3):
+        raises(lambda: eng.regenerate(p, "Hi.", "Algenib"))
+    check("하루 횟수를 넘기지 않는다", len(calls) == g.REGEN_PER_DAY and "limit" in raises(lambda: eng.regenerate(p, "Hi.", "Algenib")))
+    check("횟수는 재시작 뒤에도 유지", "limit" in raises(lambda: make(d, None).regenerate(p, "Hi.", "Algenib")))
+
+with tempfile.TemporaryDirectory() as d:
+    def refuse(b, k):
+        raise urllib.error.HTTPError("u", 429, "limit", {}, None)
+
+    eng = make(d, refuse)
+    p = os.path.join(d, "a.mp3")
+    open(p, "wb").write(b"OLD")
+    open(p + ".prev", "wb").write(b"ORIGINAL")
+    raises(lambda: eng.regenerate(p, "Hi.", "Algenib"))
+    check("실패하면 이전 백업도 건드리지 않는다", open(p + ".prev", "rb").read() == b"ORIGINAL")
+    check("거절되면 기존 음성은 그대로, 횟수도 돌려준다", open(p, "rb").read() == b"OLD" and eng.regen_left() == g.REGEN_PER_DAY)
+
 print("fails:", fails)
 raise SystemExit(1 if fails else 0)

@@ -49,6 +49,20 @@ for v in ("Sadaltager", "Algenib"):
 check("새 두 목소리도 한 번씩만 만들고 저장한다", calls == ["Sadaltager", "Algenib"])
 check("목소리마다 저장본이 다르다", len({s.cache_key("Hi.", v, 1.0, False) for v in s.GEMINI_VOICES}) == 4)
 check("Enceladus 저장본 이름은 그대로", s.cache_key("Hi.", "Enceladus", 1.0, False) == __import__("hashlib").sha1(b"g1|Enceladus|1.0|Hi.").hexdigest())
+def post(query, origin="https://jameskim01115-hub.github.io"):
+    req = urllib.request.Request(f"http://127.0.0.1:{srv.server_address[1]}{query}", data=b"", method="POST",
+                                 headers={"Origin": origin} if origin else {})
+    try:
+        return urllib.request.urlopen(req).status
+    except urllib.error.HTTPError as e:
+        return e.code
+
+s.gemini.encode = lambda w: b"NEW"
+check("앱에서 온 다시 만들기만 받는다", post("/regen?t=Hello&v=Algenib", origin=None) == 403
+      and post("/regen?t=Hello&v=Algenib", origin="https://evil.example") == 403)
+check("저장된 문장을 다시 만든다", post("/regen?t=Hello&v=Algenib") == 200 and get("/tts?t=Hello&v=Algenib")[0] == b"NEW")
+check("저장본 없는 문장은 만들지 않는다", post("/regen?t=Never%20made&v=Algenib") == 404)
+check("무료 음성은 대상이 아니다", post("/regen?t=Hello&v=Puck") == 400)
 srv.shutdown()
 print("fails:", fails)
 raise SystemExit(1 if fails else 0)

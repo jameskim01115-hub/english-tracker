@@ -327,6 +327,7 @@
   .ab-seg.ab-voice button { flex: 1; }
   .ab-seg.ab-voice button.on { background: rgba(255,92,92,.16); color: var(--accent); }
   .spk {
+    -webkit-touch-callout: none; -webkit-user-select: none; user-select: none;
     flex-shrink: 0; width: 32px; height: 32px; border-radius: 10px; position: relative;
     background: var(--card2); border: 1px solid var(--line); color: var(--sub);
     font-size: 14px; cursor: pointer; display: flex; align-items: center; justify-content: center;
@@ -1300,7 +1301,7 @@ const COL_DEL = "english_deleted";
 // 배포할 때마다 바꾼다. 실행 중인 페이지가 최신인지 판별하는 유일한 근거다.
 // GitHub Pages가 max-age=600을 보내고 iOS Safari는 그보다 더 오래 들고 있어서,
 // "고쳤는데 왜 그대로냐"가 반복됐다. 이 값으로 감지해 새로고침을 띄운다.
-const BUILD = "2026-12-05-07";
+const BUILD = "2026-12-05-08";
 
 // Supertonic 3 TTS 릴레이 (Hostinger VPS). iOS Safari가 프리미엄 음성을 웹에 주지 않아
 // 아이폰에서 기계음밖에 못 쓰던 문제를 서버 생성 mp3로 해결한다. 실패하면 기기 음성으로 폴백.
@@ -2212,6 +2213,18 @@ function voiceKey() {
 // 문장·쉼표 사이 쉼은 전부 TTS 엔진의 처리에 맡긴다 — 강제로 쪼개지 말 것.
 
 let audioEl = null;
+// 서버 음성 주소. 「다시 만들기」를 한 문장·음성은 `&n=` 을 붙여 브라우저의 옛 저장본을 건너뛴다.
+function regenMap() {
+  try { return JSON.parse(localStorage.getItem("et_regen") || "{}"); } catch (e) { return {}; }
+}
+function bumpRegen(voice, t) {
+  const map = regenMap(), k = `${voice}|${t}`;
+  try { localStorage.setItem("et_regen", JSON.stringify({ ...map, [k]: (map[k] || 0) + 1 })); } catch (e) { /* 저장 실패 무시 */ }
+}
+function ttsUrl(t, voice) {
+  const n = regenMap()[`${voice}|${t}`];
+  return `${TTS_URL}?r=${TTS_REV}&t=${encodeURIComponent(t)}&v=${voice}&s=${TTS_SPEED}${n ? `&n=${n}` : ""}`;
+}
 // `onEnd(ms)` 는 **끝까지 재생됐을 때만** 부른다 — 반복 재생(🔁)이 다음 회차를 잡는 신호다.
 // ms = 실제 재생 길이. 「따라 말하기」 간격이 이 값으로 정해진다.
 function speakServer(text, voice, btn, onEnd) {
@@ -2230,7 +2243,7 @@ function speakServer(text, voice, btn, onEnd) {
     onEnd(isFinite(d) && d > 0 ? d * 1000 : performance.now() - startedAt);
   };
   audioEl.onerror = () => { done(); noteFallback(); speakDevice(text, btn, onEnd); };   // 서버가 죽어도 소리는 나게
-  const url = `${TTS_URL}?r=${TTS_REV}&t=${encodeURIComponent(t)}&v=${voice}&s=${TTS_SPEED}`;
+  const url = ttsUrl(t, voice);
   // 같은 문장을 다시 틀면 받아둔 소리를 되감는다 — 반복 재생이 회차마다 서버에 가지 않게.
   if (audioEl.src === url && !audioEl.error) audioEl.currentTime = 0;
   else audioEl.src = url;
@@ -2641,7 +2654,7 @@ async function abBuildBlob(steps) {
   const enVoice = k.slice(SRV_PREFIX.length);
   // `&cors=1` 을 지우지 말 것. `<audio>` 로 받은 응답은 CORS 허용 헤더 없이 1년 캐시되고, 같은 주소를
   // fetch 하면 그 저장본이 돌아와 차단된다(2026-11-30). 서버는 이 값을 무시한다.
-  const urlFor = st => `${TTS_URL}?r=${TTS_REV}&t=${encodeURIComponent(speechText(st.t))}&v=${enVoice}&s=${TTS_SPEED}&cors=1`;
+  const urlFor = st => `${ttsUrl(speechText(st.t), enVoice)}&cors=1`;
 
   const urls = [...new Set(steps.map(urlFor))];
   const buffers = new Map();
@@ -3291,7 +3304,7 @@ function saySpeak(text, voice, speed, onEnd) {
   };
 
   // 주소의 속도는 고정이다 — 속도는 아래 `playbackRate` 로 바꾼다.
-  const url = `${TTS_URL}?r=${TTS_REV}&t=${encodeURIComponent(t)}&v=${voice}&s=${TTS_SPEED}`;
+  const url = ttsUrl(t, voice);
   // 같은 문장을 다시 틀면 받아둔 소리를 되감는다 — 반복이 회차마다 서버에 가지 않게.
   if (sayAudio.src === url && !sayAudio.error) sayAudio.currentTime = 0;
   else sayAudio.src = url;
@@ -5689,6 +5702,56 @@ function closeOnBackdrop(bg) {
   });
 }
 // ── 드래그와 클릭 구분 끝
+
+// ── 🔊 길게 눌러 다시 만들기 (2026-12-05) ──
+// AI 음성은 가끔 첫 단어를 이상하게 읽는다. 짧게 누르기(재생·반복 단계)는 그대로이고, HOLD_MS 이상 눌렀을 때만 묻는다.
+const HOLD_MS = 700;
+let hold = null;        // { btn, x, y, timer }
+let holdFired = null;   // 길게 눌러 창을 띄운 버튼 — 손 뗄 때의 클릭을 먹는다
+function regenVoice(btn) {
+  const k = voiceFor(btn);
+  const v = k.startsWith(SRV_PREFIX) ? k.slice(SRV_PREFIX.length) : "";
+  return v === QUESTION_VOICE || SRV_VOICES.some(o => o.v === v) ? v : "";
+}
+let regenBusy = false;
+async function regenerateAudio(btn) {
+  const v = regenVoice(btn), t = speechText(btn.dataset.say);
+  if (regenBusy || !v || !t || !confirm(`이 문장의 ${v} 음성을 다시 만들까요?\n(하루 10번까지)`)) return;
+  regenBusy = true;
+  stopLoop();
+  toast("다시 만드는 중…");
+  try {
+    const r = await fetch(`${TTS_URL.replace(/\/tts$/, "/regen")}?t=${encodeURIComponent(t)}&v=${v}`, { method: "POST" });
+    if (r.ok) { bumpRegen(v, t); toast("새로 만들었어요 — 🔊 를 눌러 들어보세요"); }
+    else toast(r.status === 404 ? "아직 저장된 음성이 없어요 — 먼저 한 번 들어주세요"
+      : "지금은 다시 만들 수 없어요 (하루 10번 또는 사용 한도)");
+  } catch (e) { toast("연결 실패 — 잠시 뒤 다시 해주세요"); }
+  finally { regenBusy = false; }
+}
+function cancelHold() {
+  if (hold) { clearTimeout(hold.timer); hold = null; }
+}
+const spkOf = ev => ev.target && ev.target.closest ? ev.target.closest("button.spk[data-say]") : null;
+document.addEventListener("pointerdown", ev => {
+  cancelHold();
+  holdFired = null;
+  const btn = spkOf(ev);
+  if (!btn || !regenVoice(btn)) return;
+  hold = { btn, x: ev.clientX, y: ev.clientY, timer: setTimeout(() => {
+    hold = null; holdFired = btn; regenerateAudio(btn);
+  }, HOLD_MS) };
+}, true);
+document.addEventListener("pointermove", ev => {
+  if (hold && Math.hypot(ev.clientX - hold.x, ev.clientY - hold.y) > DRAG_PX) cancelHold();
+}, true);
+["pointerup", "pointercancel", "scroll"].forEach(n => document.addEventListener(n, cancelHold, true));
+document.addEventListener("click", ev => {
+  if (!holdFired || spkOf(ev) !== holdFired) return;
+  holdFired = null;
+  ev.preventDefault();
+  ev.stopImmediatePropagation();
+}, true);
+document.addEventListener("contextmenu", ev => { if (spkOf(ev)) ev.preventDefault(); }, true);
 
 // ═══════════════ 직접 추가 ═══════════════
 const modalBg = document.getElementById("modalBg");

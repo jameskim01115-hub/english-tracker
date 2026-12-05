@@ -565,11 +565,37 @@ class Handler(BaseHTTPRequestHandler):
     def do_OPTIONS(self):
         self.send_response(204)
         self._cors()
-        self.send_header("Access-Control-Allow-Methods", "GET, OPTIONS")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type")
         self.send_header("Access-Control-Max-Age", "86400")
         self.send_header("Content-Length", "0")
         self.end_headers()
+
+    def do_POST(self):
+        """/regen?t=<문장>&v=<유료 음성> — 저장본을 새로 만든다. 앱 출처만, 저장본이 있는 문장만, 하루 횟수 제한."""
+        self.close_connection = True   # 본문을 읽지 않으므로 연결을 재사용하지 않는다
+        u = urllib.parse.urlparse(self.path)
+        q = urllib.parse.parse_qs(u.query)
+        voice = q.get("v", [""])[0]
+        text = clean(q.get("t", [""])[0])
+        ip = self.headers.get("X-Forwarded-For", self.client_address[0]).split(",")[0].strip()
+        if u.path != "/regen":
+            self._send(404, json.dumps({"error": "not found"}))
+        elif self.headers.get("Origin", "") not in ALLOWED_ORIGINS:
+            self._send(403, json.dumps({"error": "forbidden"}))
+        elif voice not in GEMINI_VOICES or not text:
+            self._send(400, json.dumps({"error": "bad request"}))
+        elif not rate_ok(ip):
+            self._send(429, json.dumps({"error": "rate limited"}))
+        else:
+            path = os.path.join(CACHE, f"{cache_key(text, voice, GEMINI_SPEED, False)}.mp3")
+            try:
+                left = gemini.regenerate(path, text, voice)
+                print(f"REGEN {voice} left={left}", flush=True)
+                self._send(200, json.dumps({"ok": True, "left": left}))
+            except gemini_tts.Unavailable as e:
+                print(f"REGEN failed {voice}: {e}", flush=True)
+                self._send(404 if str(e) == "no cached audio" else 429, json.dumps({"error": str(e)}))
 
     def do_GET(self):
         u = urllib.parse.urlparse(self.path)

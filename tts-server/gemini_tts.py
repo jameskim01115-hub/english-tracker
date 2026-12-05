@@ -43,6 +43,7 @@ TIMEOUT = 60
 # 익명 접속이 상한을 한꺼번에 태우지 못하게 — 접속 주소와 무관한 전체 제한.
 MAX_PER_HOUR = 150
 MAX_PARALLEL = 2
+REGEN_PER_DAY = 10                 # 앱의 「다시 만들기」 하루 횟수 (로그인이 없어 전체 합산)
 MAX_BILLED_FAILS = 2               # 청구됐을 수 있는 실패가 이만큼이면 그 문장은 다시 보내지 않는다
 # 음성 1초 = 25토큰. 100만 토큰당 (입력, 출력) 달러. 2027-01-01 부터 두 배.
 TOKENS_PER_SEC = 25
@@ -174,6 +175,58 @@ class Gemini:
             spent = None
         return {"configured": bool(self.key), "model": MODEL, "voices": sorted(VOICES),
                 "spent_usd": spent, "monthly_cap_usd": self.cap}
+
+    # ── 다시 만들기 (이상하게 발음된 저장본 교체) ──
+    def _regen_day(self):
+        return (self.now() - datetime.timedelta(hours=8)).strftime("%Y-%m-%d")
+
+    def _regen_used(self):
+        try:
+            with open(os.path.join(os.path.dirname(self.usage_path), "regen.json")) as f:
+                data = json.load(f)
+            return int(data["count"]) if data["day"] == self._regen_day() else 0
+        except FileNotFoundError:
+            return 0
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            raise Unavailable(f"regen limit file unreadable: {e}") from e
+
+    def _regen_add(self, step):
+        with self._usage_lock:
+            used = max(0, self._regen_used() + step)
+            if step > 0 and used > REGEN_PER_DAY:
+                raise Unavailable("regen daily limit")
+            target = os.path.join(os.path.dirname(self.usage_path), "regen.json")
+            with open(target + ".tmp", "w") as f:
+                json.dump({"day": self._regen_day(), "count": used}, f)
+            os.replace(target + ".tmp", target)
+
+    def regen_left(self):
+        return max(0, REGEN_PER_DAY - self._regen_used())
+
+    def regenerate(self, path, text, voice=VOICE):
+        """저장본을 새 녹음으로 바꾼다. 이전 것은 `.prev` 로 남긴다. 남은 횟수를 돌려준다."""
+        if not self.key:
+            raise Unavailable("GEMINI_TTS_KEY not set")
+        with self._locks_lock:
+            lock = self._locks.setdefault(path, threading.Lock())
+        with lock:
+            if not os.path.exists(path):
+                raise Unavailable("no cached audio")
+            self._regen_add(1)
+            try:
+                with open(path, "rb") as f:
+                    old = f.read()
+                with self._slots:
+                    self._request(path, text, voice)     # 성공해야만 저장본이 바뀐다
+                with open(path + ".prev", "wb") as f:    # 백업은 바뀐 뒤에 — 실패가 백업을 덮지 않게
+                    f.write(old)
+            except OSError as e:
+                raise Unavailable(f"file error: {type(e).__name__}") from e
+            except Unavailable as e:
+                if str(e).startswith("HTTP") or "cap" in str(e) or "hourly" in str(e):
+                    self._regen_add(-1)                  # 과금 안 된 거절은 횟수에서 뺀다
+                raise
+            return self.regen_left()
 
     # ── 생성 ──
     def cached_or_generate(self, path, text, voice=VOICE):

@@ -492,7 +492,7 @@ def cache_key(text, voice, speed, use_ssml):
     # 음식 이름이 든 문장만 키를 바꾼다 — 옛 발음 mp3 가 계속 나오지 않게. 나머지 캐시는 그대로다.
     # Gemini 에는 원문을 보내므로 사전이 바뀌어도 다시 만들지 않는다(= 다시 과금하지 않는다).
     food = "food1|" if voice not in GEMINI_VOICES and has_food(text) else ""
-    style = f"{gemini_tts.STYLE_REV}|" if voice in GEMINI_VOICES else ""
+    style = f"{gemini_tts.STYLE_REVS[voice]}|" if voice in GEMINI_VOICES else ""
     tag = f"{style}{voice}|{speed}|{f'pitch{pitch}|' if pitch else ''}{'ssml|' if use_ssml else ''}{spell}{food}{text}"
     return hashlib.sha1(tag.encode("utf-8")).hexdigest()
 

@@ -28,10 +28,12 @@ STYLE = ("adult American man with a deep voice, natural everyday conversation, "
          "without rising pitch, natural connected speech, normal speed, not reading aloud")
 # 말투 지시를 바꾸면 이 값을 올린다 — 캐시 키에 들어가 새로 만들어진다(= 다시 과금).
 STYLE_REV = "g1"
-# 2026-12-05 Patrick 추가: Sadaltager 는 같은 낮은 톤, Algenib 은 대화 느낌(샘플 L1).
-CHAT_STYLE = ("adult American man chatting with a friend, lively and expressive, natural connected speech, "
-              "normal speed, not reading aloud, natural ups and downs, speaking in a slightly lower pitch than usual")
+# 2026-12-05 Patrick 추가: Sadaltager 는 같은 낮은 톤, Algenib 은 담백한 일상 대화(샘플 R3).
+# 처음의 "lively and expressive" 는 연기하는 것처럼 들려 뺐다 — 지시를 적게 줄수록 편안했다.
+CHAT_STYLE = "adult American man, natural everyday conversation, relaxed, not reading aloud, not acting"
 VOICES = {VOICE: STYLE, "Sadaltager": STYLE, "Algenib": CHAT_STYLE}
+# 말투를 바꾼 목소리의 판만 올린다 — 다른 목소리의 저장본은 그대로 쓴다(= 다시 과금하지 않는다).
+STYLE_REVS = {VOICE: STYLE_REV, "Sadaltager": STYLE_REV, "Algenib": "a2"}
 
 DEFAULT_CAP_USD = 5.0
 RETRY_AFTER = datetime.timedelta(minutes=10)

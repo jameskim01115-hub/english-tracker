@@ -320,6 +320,12 @@
     font-size: 11.5px; font-weight: 800; padding: 5px 11px; border-radius: 999px; cursor: pointer;
   }
   .dirseg button.on { background: rgba(255,92,92,.16); color: var(--accent); }
+  /* 음성 선택 (2026-12-05) — 복습 탭은 가로 전체, 귀로 복습은 설정 줄 위 한 줄. */
+  .voiceseg { margin: 0 0 12px; }
+  .voiceseg button { flex: 1; font-size: 12px; padding: 7px 8px; }
+  .ab-seg.ab-voice { flex-basis: 100%; justify-content: center; }
+  .ab-seg.ab-voice button { flex: 1; }
+  .ab-seg.ab-voice button.on { background: rgba(255,92,92,.16); color: var(--accent); }
   .spk {
     flex-shrink: 0; width: 32px; height: 32px; border-radius: 10px; position: relative;
     background: var(--card2); border: 1px solid var(--line); color: var(--sub);
@@ -781,7 +787,7 @@
     font-family: inherit; font-size: 20px; line-height: 1; padding: 4px 6px;
   }
   .ab-body {
-    flex: 1; display: flex; flex-direction: column; justify-content: center;
+    flex: 1; display: flex; flex-direction: column; justify-content: center; justify-content: safe center;
     gap: 14px; padding: 10px 22px; text-align: center; overflow-y: auto;
   }
   .ab-src {
@@ -1029,6 +1035,7 @@
     </div>
     <button class="more-btn" id="abGo" style="margin:0 0 12px">
       🎧 귀로 복습 — 듣기·쉐도잉 오디오북</button>
+    <div class="dirseg voiceseg" data-voiceseg aria-label="답변 음성"></div>
     <div class="filters" id="scopeReview" hidden></div>
     <div id="dueList"><div class="loading">불러오는 중…</div></div>
   </section>
@@ -1241,6 +1248,7 @@
   <div class="filters ab-scope" id="scopeAb" hidden></div>
   <div class="ab-cats" id="abCats"></div>
   <div class="ab-opts">
+    <div class="ab-seg ab-voice" data-voiceseg aria-label="답변 음성"></div>
     <div class="ab-seg" id="abMode">
       <button data-m="shadow">쉐도잉</button>
       <button data-m="listen">흘려듣기</button>
@@ -1292,7 +1300,7 @@ const COL_DEL = "english_deleted";
 // 배포할 때마다 바꾼다. 실행 중인 페이지가 최신인지 판별하는 유일한 근거다.
 // GitHub Pages가 max-age=600을 보내고 iOS Safari는 그보다 더 오래 들고 있어서,
 // "고쳤는데 왜 그대로냐"가 반복됐다. 이 값으로 감지해 새로고침을 띄운다.
-const BUILD = "2026-12-05-04";
+const BUILD = "2026-12-05-05";
 
 // Supertonic 3 TTS 릴레이 (Hostinger VPS). iOS Safari가 프리미엄 음성을 웹에 주지 않아
 // 아이폰에서 기계음밖에 못 쓰던 문제를 서버 생성 mp3로 해결한다. 실패하면 기기 음성으로 폴백.
@@ -6869,7 +6877,32 @@ document.getElementById("edSave").onclick = async () => {
 
 const VOICE_SAMPLE = "Let me know a day before if there's a viewing schedule.";
 
+// ── 복습·귀로 복습 화면의 음성 선택 (2026-12-05) ──
+// 설정(오늘 탭)까지 가지 않고 바꾼다. 값은 설정과 같은 `et_voice` 하나다. 질문 음성(Erinome)은 바뀌지 않는다.
+function voiceSegHtml() {
+  const k = voiceKey();
+  return SRV_VOICES.map(o =>
+    `<button class="${k === SRV_PREFIX + o.v ? "on" : ""}" data-pick="${o.v}">${o.v}</button>`).join("");
+}
+function paintVoiceSegs() {
+  document.querySelectorAll("[data-voiceseg]").forEach(box => { box.innerHTML = voiceSegHtml(); });
+}
+function chooseVoice(v) {
+  if (voiceKey() === SRV_PREFIX + v) return;
+  localStorage.setItem("et_voice", SRV_PREFIX + v);
+  stopLoop();
+  stopSayLoop();
+  paintVoices();
+  paintVoiceSegs();
+  if (!ab || ab.ready) return;
+  // 귀로 복습 중이면 지금 표현을 새 목소리로 다시 짠다. 멈춰 있었으면 다음 ▶ 에서 시작한다.
+  abResetPlayback();
+  abDropNextCache();
+  ab.id = ++abSeq;
+  if (abPaused) { ab.ready = true; ab.s = 0; ab.steps = []; ab.marks = null; abPaint(); } else abLoadItem();
+}
 function paintVoices() {
+  paintVoiceSegs();
   const sel = document.getElementById("voiceSel");
   if (!sel) return;
   const list = enVoices();
@@ -6912,8 +6945,13 @@ function paintVoices() {
   document.getElementById("voiceNote").innerHTML = hasGood ? "" :
     `이 기기엔 기본(compact) 음성만 있습니다. 위에서 <b>서버 음성</b>을 고르면 자연스러워집니다.`;
 }
+document.querySelectorAll("[data-voiceseg]").forEach(box => box.addEventListener("click", ev => {
+  const b = ev.target.closest("button[data-pick]");
+  if (b) chooseVoice(b.dataset.pick);
+}));
 document.getElementById("voiceSel").onchange = ev => {
   localStorage.setItem("et_voice", ev.target.value);
+  paintVoiceSegs();
   speak(VOICE_SAMPLE, null);
 };
 document.getElementById("voiceTest").onclick = ev => speak(VOICE_SAMPLE, ev.currentTarget);

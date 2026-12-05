@@ -591,6 +591,10 @@ Patrick 지적에서 나왔다. 진입점은 둘이다 — **「표현」 탭의
   최대 40건. 열 때 `ensureAllLoaded()` 를 부른다 — 전체를 안 불러오면 옛 카드가 안 걸린다.
 - 새 문장 음성은 미리 받지 않는다(2026-12-05, 설정 음성이 전부 유료).
 
+## 음성 선택 위치 (2026-12-05)
+
+오늘 탭 설정 + **복습 탭 상단 + 귀로 복습 화면**(`[data-voiceseg]`, `chooseVoice()`). 값은 `et_voice` 하나. 시험 `node --test tests/voiceseg.test.mjs`.
+
 ## 「발음」 탭 (2026-08-15 추가)
 
 **2026-12-05 개편 (아래의 옛 음성·속도 설명보다 우선):** 음성은 Gemini 넷(`Erinome`·`Enceladus`·`Sadaltager`·`Algenib`), 유료다.

@@ -1292,7 +1292,7 @@ const COL_DEL = "english_deleted";
 // 배포할 때마다 바꾼다. 실행 중인 페이지가 최신인지 판별하는 유일한 근거다.
 // GitHub Pages가 max-age=600을 보내고 iOS Safari는 그보다 더 오래 들고 있어서,
 // "고쳤는데 왜 그대로냐"가 반복됐다. 이 값으로 감지해 새로고침을 띄운다.
-const BUILD = "2026-12-05-03";
+const BUILD = "2026-12-05-04";
 
 // Supertonic 3 TTS 릴레이 (Hostinger VPS). iOS Safari가 프리미엄 음성을 웹에 주지 않아
 // 아이폰에서 기계음밖에 못 쓰던 문제를 서버 생성 mp3로 해결한다. 실패하면 기기 음성으로 폴백.
@@ -3174,22 +3174,23 @@ try {
 } catch (e) { console.error("audiobook init failed", e); }
 
 // ═══════════════ 발음 탭 ═══════════════
-// 서버가 음성 이름으로 엔진을 고른다 — 여기 이름들은 Microsoft Neural 쪽이다.
-// 전송 경로(edge-tts / Azure)는 서버가 정하고 **소리는 같다**. 앱은 몰라도 된다.
+// **2026-12-05: 발음 탭도 Gemini 음성 넷** (Patrick). 유료라 새 문장을 들을 때 목소리마다 한 번 과금되고
+// (저장본 재생·반복·속도 변경은 무료), 하루 100건 한도를 카드와 함께 쓴다. 못 만들면 서버가 Puck 으로 대신한다.
 const SAY_VOICES_F = [
-  { v: "Emma",  n: "Emma",  top: true },   // 2026-08-15 블라인드 청취 유일한 ★5
+  { v: "Erinome", n: "Erinome" },
 ];
-// 남성은 Kokoro 다 (2026-08-19). Edge 남성은 톤이 맞아도 전부 「책 읽는 느낌」이라 뺐다.
 const SAY_VOICES_M = [
-  { v: "Puck", n: "Puck", top: true },     // 2026-08-19 두 라운드 연속 ★5
-  // 2026-08-19 Patrick 요청으로 되살렸다. 처음엔 "맘에 안 든다"고 뺐지만
-  // 블라인드에서는 둘 다 ★4였다 — 이름을 가리면 평가가 달랐던 사례.
-  { v: "Andrew", n: "Andrew" },            // 114.8Hz ★4 — 가장 많이 쓰는 음성
-  { v: "Brian",  n: "Brian" },             // ★4 — 2026-10-23 Christopher·Steffan 대신
-  // Puck 낮게·Andrew 낮게·Christopher·Steffan 은 2026-10-23 에 뺐다(대화톤에 안 맞는다 — Patrick).
+  { v: "Enceladus",  n: "Enceladus" },
+  { v: "Sadaltager", n: "Sadaltager" },
+  { v: "Algenib",    n: "Algenib" },
 ];
-// 이산 5단계로 고정한다. 연속 슬라이더로 두면 캐시 키가 sha1(voice|speed|text) 라
-// 값마다 새로 생성돼 캐시가 무의미해진다.
+// 목록에 없는 이름(예전 Emma·Puck 등)은 기본 음성으로 읽는다.
+const SAY_DEFAULT_VOICE = "Enceladus";
+function sayVoiceOf(v) {
+  return [...SAY_VOICES_F, ...SAY_VOICES_M].some(o => o.v === v) ? v : SAY_DEFAULT_VOICE;
+}
+// 이산 5단계. Gemini 는 속도 설정이 없어 **같은 파일의 재생 속도**를 바꾼다(`playbackRate`) —
+// 속도를 바꿔도 새로 만들지 않는다.
 const SAY_SPEEDS = [0.7, 0.8, 0.9, 1.0, 1.1];
 // 음성 개수는 **목록에서 센다.** 예전엔 "원어민 음성 8명"을 화면에 적어놨는데
 // 2026-08-19에 3명으로 줄이면서 그 문구만 8명으로 남아 어긋났다.
@@ -3199,12 +3200,14 @@ function paintSayCount() {
   if (el) el.textContent = `원어민 음성 ${SAY_VOICES_F.length + SAY_VOICES_M.length}명`;
 }
 
-let sayVoice = (v => VOICE_REMAP[v] || v)(localStorage.getItem("et_say_voice") || "Emma");
+let sayVoice = sayVoiceOf(localStorage.getItem("et_say_voice"));
 let saySpeed = parseFloat(localStorage.getItem("et_say_speed")) || 0.9;
 let sayAudio = null;
 
 function sayRecentList() {
-  try { return JSON.parse(localStorage.getItem("et_say_recent") || "[]"); } catch (e) { return []; }
+  try {
+    return JSON.parse(localStorage.getItem("et_say_recent") || "[]").map(x => ({ ...x, v: sayVoiceOf(x.v) }));
+  } catch (e) { return []; }
 }
 function sayRecentPush(text) {
   const list = sayRecentList().filter(x => x.t !== text);
@@ -3260,7 +3263,8 @@ function saySpeak(text, voice, speed, onEnd) {
   let startedAt = 0;
   const endMs = () => {
     const d = sayAudio.duration;
-    return isFinite(d) && d > 0 ? d * 1000 : performance.now() - startedAt;
+    // 쉼은 실제로 들린 길이 기준 — 느리게 들으면 그만큼 길다.
+    return isFinite(d) && d > 0 ? d * 1000 / speed : performance.now() - startedAt;
   };
   sayAudio.onended = () => { done(sayNoteText(voice, speed)); if (onEnd) onEnd(endMs()); };
   // **재생이 시작되면 바로 버튼을 푼다.** 끝날 때까지 잠가두면 긴 문장에서
@@ -3278,11 +3282,14 @@ function saySpeak(text, voice, speed, onEnd) {
     speakDevice(t, null, onEnd);
   };
 
-  // ssml=1 은 서버가 Azure 키를 가졌을 때만 실제로 켜진다. 없으면 무시된다.
-  const url = `${TTS_URL}?r=${TTS_REV}&t=${encodeURIComponent(t)}&v=${voice}&s=${speed}&ssml=1`;
+  // 주소의 속도는 고정이다 — 속도는 아래 `playbackRate` 로 바꾼다.
+  const url = `${TTS_URL}?r=${TTS_REV}&t=${encodeURIComponent(t)}&v=${voice}&s=${TTS_SPEED}`;
   // 같은 문장을 다시 틀면 받아둔 소리를 되감는다 — 반복이 회차마다 서버에 가지 않게.
   if (sayAudio.src === url && !sayAudio.error) sayAudio.currentTime = 0;
   else sayAudio.src = url;
+  // src 를 바꾸면 재생 속도가 기본값으로 돌아가므로 그 뒤에 정한다.
+  sayAudio.defaultPlaybackRate = speed;
+  sayAudio.playbackRate = speed;
   const p = sayAudio.play();
   if (p && p.catch) p.catch(err => {
     // AbortError 는 실패가 아니다 — 재생 직전에 반복 끄기·다른 문장이 끼어든 것이다.

@@ -28,7 +28,6 @@ test("목록에서 뺀 음성을 골라 둔 기기는 기본 음성으로 옮긴
   assert.equal(run(null), null);
 });
 
-test("유료 음성은 미리 받지 않고 발음 탭에 넣지 않는다", () => {
+test("유료 음성은 미리 받지 않는다", () => {
   assert.doesNotMatch(html, /function prewarmTTS|prewarmTTS\(/);
-  assert.doesNotMatch(block("const SAY_VOICES_F", "let sayVoice"), /Enceladus|Sadaltager|Algenib/);
 });

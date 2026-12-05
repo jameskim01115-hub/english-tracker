@@ -41,6 +41,14 @@ check("다른 음성은 그대로", "immutable" in get("/tts?t=Hello&v=Puck&s=0.
 before = s.cache_key("I had gyudon.", "Enceladus", 1.0, False)
 s.has_food = lambda t: False
 check("음식 발음 사전이 바뀌어도 Gemini 는 다시 만들지 않는다", s.cache_key("I had gyudon.", "Enceladus", 1.0, False) == before)
+calls.clear()
+s.gemini.fetch = lambda b, k: calls.append(b["generation_config"]["speech_config"][0]["voice"]) or {"steps": [{"type": "model_output", "content": [{"type": "audio", "data": "UklGRg=="}]}]}
+for v in ("Sadaltager", "Algenib"):
+    get(f"/tts?t=Hello&v={v}&s=0.9")
+    get(f"/tts?t=Hello&v={v}&s=0.9")
+check("새 두 목소리도 한 번씩만 만들고 저장한다", calls == ["Sadaltager", "Algenib"])
+check("목소리마다 저장본이 다르다", len({s.cache_key("Hi.", v, 1.0, False) for v in s.GEMINI_VOICES}) == 3)
+check("Enceladus 저장본 이름은 그대로", s.cache_key("Hi.", "Enceladus", 1.0, False) == __import__("hashlib").sha1(b"g1|Enceladus|1.0|Hi.").hexdigest())
 srv.shutdown()
 print("fails:", fails)
 raise SystemExit(1 if fails else 0)

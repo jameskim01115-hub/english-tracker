@@ -19,7 +19,7 @@ services:
       - AZURE_SPEECH_REGION=${AZURE_SPEECH_REGION:-southeastasia}
       # 유료 음성 Enceladus. 키가 없으면 무료 Puck 으로 대신한다. 월 상한은 달러.
       - GEMINI_TTS_KEY=${GEMINI_TTS_KEY:-}
-      - GEMINI_TTS_MONTHLY_USD=${GEMINI_TTS_MONTHLY_USD:-2}
+      - GEMINI_TTS_MONTHLY_USD=${GEMINI_TTS_MONTHLY_USD:-5}
     labels:
       - traefik.enable=true
       - traefik.http.routers.english-tts.rule=Host(`tts.srv1722311.hstgr.cloud`)

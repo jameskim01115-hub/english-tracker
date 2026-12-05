@@ -152,10 +152,13 @@ ssh hermes "docker cp /root/tts/prewarm.py english-tts:/tmp/ && \
 
 ## Gemini Enceladus — 유료 (2026-11-30 추가)
 
+**2026-12-05:** 유료 음성 셋(`Enceladus`·`Sadaltager`·`Algenib`, `gemini_tts.VOICES`), 월 상한 기본 $5(Patrick 승인).
+앱 설정 목록은 이 셋뿐이다. `Puck` 은 대체용으로 반드시 남긴다. 대량 미리 만들기는 Batch API(하루 100건 한도와 별도).
+
 `v=Enceladus`. 모델 `gemini-3.8-flash-lite-tts`, 말투 지시는 `gemini_tts.py` 의 `STYLE`(바꾸면 `STYLE_REV` 도 올린다 = 다시 과금).
 
 - 문장마다 **처음 한 번만** 만들어 저장한다. 저장본 재생은 비용이 없다.
-- 월 상한 `GEMINI_TTS_MONTHLY_USD`(기본 $2). 사용액은 `/root/tts/cache/gemini_usage.json`(음성 길이로 계산한 어림값),
+- 월 상한 `GEMINI_TTS_MONTHLY_USD`(기본 $5). 사용액은 `/root/tts/cache/gemini_usage.json`(음성 길이로 계산한 어림값),
   `/health` 의 `gemini` 에서 확인한다.
 - 키가 없거나 상한 초과·오류면 무료 `Puck` 으로 대신 내고 `no-store` 로 보낸다.
 - 키 등록: 맥에서 `ssh -t hermes bash /root/tts/app/set-gemini-key.sh` (입력이 화면에 안 보인다). `.env` 를 열어 보지 말 것.

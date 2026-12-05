@@ -204,7 +204,8 @@ Patrick이 바로 물었다(「이전처럼 음성은 들리는 거지?」).
 https://tts.srv1722311.hstgr.cloud/tts?t=<텍스트>&v=F2&s=0.9
 ```
 
-- `TTS_SPEED = 0.9`, 기본 음성 `srv:Emma`. **`hermes-sync.py`의 `TTS_VOICES`·`TTS_SPEED`와 값이 같아야 한다** —
+- **2026-12-05: 설정 기본 음성은 `srv:Enceladus`(유료). 아래 Emma 미리 받기 설명은 옛 내용이다 — 유료 음성을 `hermes-sync.py` 의 `TTS_VOICES` 에 넣지 말 것.**
+- `TTS_SPEED = 0.9`, 옛 기본 음성 `srv:Emma`. **`hermes-sync.py`의 `TTS_VOICES`·`TTS_SPEED`와 값이 같아야 한다** —
   다르면 캐시 키가 어긋나 미리 만든 음성을 못 쓰고 매번 새로 생성한다.
 - Patrick이 고른 목소리는 **Emma(여성)·Puck(남성)** 이고, **가장 많이 쓰는 건 Andrew** 다(2026-10-14 확인).
   미리 생성은 **Emma·Puck·Andrew 셋 다** 돌린다 —
@@ -356,7 +357,9 @@ TTS 는 대문자 덩어리를 약어로 본다. `UNWIND` 가 「유엔윈드」
 
 ## 유료 음성 Enceladus (2026-11-30)
 
-설정의 음성 목록에만 있다. Gemini 3.8 Flash-Lite TTS, 서버가 처음 한 번 만들어 저장하고 월 $2 상한을 넘으면 무료 `Puck` 으로 대신한다.
+**2026-12-05:** 설정 목록은 `Enceladus`(기본)·`Sadaltager`·`Algenib` 셋. 새 문장 음성 미리 받기(`prewarmTTS`)는 없앴다. 월 상한 $5.
+
+설정의 음성 목록에만 있다. Gemini 3.8 Flash-Lite TTS, 서버가 처음 한 번 만들어 저장하고 월 $5 상한을 넘으면 무료 `Puck` 으로 대신한다.
 속도 설정은 적용되지 않는다(1.0 고정). 말투를 바꾸면 `STYLE_REV` 와 앱 `TTS_REV` 를 같이 올린다(브라우저가 옛 소리를 1년 저장한다). 미리 받기·`hermes-sync.py`·발음 탭에는 넣지 말 것. 상세 `tts-server/README.md`.
 
 ## 드래그해서 복사 (2026-11-30)
@@ -584,7 +587,7 @@ Patrick 지적에서 나왔다. 진입점은 둘이다 — **「표현」 탭의
   (직접 추가 모달이 그 형식이라 붙여넣기로 들어온다).
 - 검색은 `expression`·`rhythm`·`meaning`·`ko`·`pron`·`chunks`·`context`·`question` 을 훑고
   최대 40건. 열 때 `ensureAllLoaded()` 를 부른다 — 전체를 안 불러오면 옛 카드가 안 걸린다.
-- 저장 뒤 `prewarmTTS()` 로 새 문장 음성을 미리 받는다.
+- 새 문장 음성은 미리 받지 않는다(2026-12-05, 설정 음성이 전부 유료).
 
 ## 「발음」 탭 (2026-08-15 추가)
 
@@ -1106,7 +1109,7 @@ Natural Corrected Answer / Rhythm Map / Key Corrections
   - 살릴 볼드가 없으면 기본 붙여넣기로 넘긴다. 평문 붙여넣기는 방해받지 않는다.
   - 그래도 볼드가 하나도 없으면 미리보기가 경고를 띄운다 — 이중 안전장치라 둘 다 유지할 것.
   - 코드 블록/백틱으로 와도 파서가 껍데기를 벗긴다.
-- 저장 직후 `prewarmTTS()`가 F2·M1 음성을 미리 받아둔다 (실패해도 무시).
+- 저장 직후 음성을 미리 받지 않는다(2026-12-05 `prewarmTTS` 제거).
 
 ## 발음(`pron`)·확장(`variants`) — 레슨 원문에서 가져온다 (2026-08-17)
 

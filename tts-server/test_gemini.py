@@ -144,7 +144,7 @@ with tempfile.TemporaryDirectory() as d:
         raises(lambda i=i: eng.cached_or_generate(os.path.join(d, f"{i}.mp3"), "Hi."))
     check("전체 생성 횟수는 시간당 제한", len(calls) == g.MAX_PER_HOUR)
 
-check("상한 값이 이상하면 기본값", [g.parse_cap(v) for v in ("", "abc", "$2", "nan", "inf", "-1", "3")] == [2, 2, 2, 2, 2, 2, 3]
+check("상한 값이 이상하면 기본값", [g.parse_cap(v) for v in ("", "abc", "$2", "nan", "inf", "-1", "3")] == [5, 5, 5, 5, 5, 5, 3]
       and g.parse_cap("0") == 0)
 
 with tempfile.TemporaryDirectory() as d:
@@ -159,6 +159,20 @@ with tempfile.TemporaryDirectory() as d:
     eng._add_spent = broken_settle
     got = eng.cached_or_generate(os.path.join(d, "a.mp3"), "Hi.")
     check("정산 기록에 실패해도 받은 음성은 저장한다", got[0].startswith(b"MP3") and os.path.exists(os.path.join(d, "a.mp3")))
+
+body = g.request_body("Hi.", "Sadaltager")
+check("Sadaltager 는 낮은 톤 지시", body["generation_config"]["speech_config"] == [{"voice": "Sadaltager"}]
+      and "low relaxed chest register" in json.dumps(body))
+body = g.request_body("Hi.", "Algenib")
+check("Algenib 은 대화 느낌 지시", "slightly lower pitch than usual" in json.dumps(body)
+      and "chest register" not in json.dumps(body))
+check("유료 음성은 셋", set(g.VOICES) == {"Enceladus", "Sadaltager", "Algenib"})
+check("기본 상한은 5달러", g.DEFAULT_CAP_USD == 5 and g.parse_cap("") == 5)
+with tempfile.TemporaryDirectory() as d:
+    sent = []
+    eng = make(d, lambda b, k: sent.append(b["generation_config"]["speech_config"][0]["voice"]) or REPLY)
+    eng.cached_or_generate(os.path.join(d, "a.mp3"), "Hi.", "Algenib")
+    check("고른 목소리로 만든다", sent == ["Algenib"])
 
 print("fails:", fails)
 raise SystemExit(1 if fails else 0)

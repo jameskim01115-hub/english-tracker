@@ -2,7 +2,7 @@
 
 지키는 것:
   - 문장마다 한 번만 만들어 저장한다. 저장본 재생은 요청도 비용도 없다.
-  - 월 사용액이 상한(`GEMINI_TTS_MONTHLY_USD`, 기본 $2)을 넘길 요청은 보내지 않는다.
+  - 월 사용액이 상한(`GEMINI_TTS_MONTHLY_USD`, 기본 $5)을 넘길 요청은 보내지 않는다.
   - 같은 문장을 동시에 눌러도 한 번, 실패한 문장은 `RETRY_AFTER` 동안 다시 보내지 않는다.
   - 키(`GEMINI_TTS_KEY`)는 로그에 남기지 않는다.
 
@@ -28,8 +28,12 @@ STYLE = ("adult American man with a deep voice, natural everyday conversation, "
          "without rising pitch, natural connected speech, normal speed, not reading aloud")
 # 말투 지시를 바꾸면 이 값을 올린다 — 캐시 키에 들어가 새로 만들어진다(= 다시 과금).
 STYLE_REV = "g1"
+# 2026-12-05 Patrick 추가: Sadaltager 는 같은 낮은 톤, Algenib 은 대화 느낌(샘플 L1).
+CHAT_STYLE = ("adult American man chatting with a friend, lively and expressive, natural connected speech, "
+              "normal speed, not reading aloud, natural ups and downs, speaking in a slightly lower pitch than usual")
+VOICES = {VOICE: STYLE, "Sadaltager": STYLE, "Algenib": CHAT_STYLE}
 
-DEFAULT_CAP_USD = 2.0
+DEFAULT_CAP_USD = 5.0
 RETRY_AFTER = datetime.timedelta(minutes=10)
 TIMEOUT = 60
 # 익명 접속이 상한을 한꺼번에 태우지 못하게 — 접속 주소와 무관한 전체 제한.
@@ -48,15 +52,15 @@ class Unavailable(RuntimeError):
     """지금은 Gemini 로 만들 수 없다."""
 
 
-def request_body(text):
+def request_body(text, voice=VOICE):
     return {
         "model": MODEL,
         "input": [{"type": "user_input", "content": [{
             "type": "text", "text": text,
-            "annotations": [{"type": "speech_metadata", "style": STYLE}],
+            "annotations": [{"type": "speech_metadata", "style": VOICES[voice]}],
         }]}],
         "response_format": {"type": "audio"},
-        "generation_config": {"speech_config": [{"voice": VOICE}]},
+        "generation_config": {"speech_config": [{"voice": voice}]},
     }
 
 
@@ -164,11 +168,11 @@ class Gemini:
             spent = round(self._read_spent(), 6)
         except Unavailable:
             spent = None
-        return {"configured": bool(self.key), "model": MODEL, "voice": VOICE,
+        return {"configured": bool(self.key), "model": MODEL, "voices": sorted(VOICES),
                 "spent_usd": spent, "monthly_cap_usd": self.cap}
 
     # ── 생성 ──
-    def cached_or_generate(self, path, text):
+    def cached_or_generate(self, path, text, voice=VOICE):
         """(mp3 바이트, 저장본 여부)."""
         with self._locks_lock:
             lock = self._locks.setdefault(path, threading.Lock())
@@ -176,9 +180,9 @@ class Gemini:
             if os.path.exists(path) and os.path.getsize(path) > 0:
                 with open(path, "rb") as f:
                     return f.read(), True
-            return self._generate(path, text), False
+            return self._generate(path, text, voice), False
 
-    def _generate(self, path, text):
+    def _generate(self, path, text, voice):
         if not self.key:
             raise Unavailable("GEMINI_TTS_KEY not set")
         failed = self._failed.get(path)
@@ -187,7 +191,7 @@ class Gemini:
         if _billed_fails(path) >= MAX_BILLED_FAILS:
             raise Unavailable("failed too often")
         with self._slots:
-            return self._request(path, text)
+            return self._request(path, text, voice)
 
     def _check_rate(self):
         with self._locks_lock:
@@ -207,12 +211,12 @@ class Gemini:
         except OSError as e:
             print(f"GEMINI fail marker not written: {e}", flush=True)
 
-    def _request(self, path, text):
+    def _request(self, path, text, voice):
         self._check_rate()
         reserved = cost_usd(text, estimate_seconds(text), self.now())
         self._add_spent(reserved, limit=self.cap)
         try:
-            wav = audio_of(self.fetch(request_body(text), self.key))
+            wav = audio_of(self.fetch(request_body(text, voice), self.key))
         except urllib.error.HTTPError as e:
             self._add_spent(-reserved)                 # 거절된 요청은 청구되지 않는다
             self._failed[path] = self.now()

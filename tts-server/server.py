@@ -237,7 +237,7 @@ os.makedirs(CACHE, exist_ok=True)
 
 # ══════════════ Gemini (유료) ══════════════
 # 속도 설정이 없는 모델이라 앱이 보낸 속도는 무시하고 1.0 으로 고정한다(캐시 키도 하나).
-GEMINI_VOICES = {gemini_tts.VOICE}
+GEMINI_VOICES = set(gemini_tts.VOICES)
 GEMINI_SPEED = 1.0
 # 키가 없거나 월 상한·오류일 때 대신 내는 무료 음성. 로컬 Kokoro 라 비용이 없다.
 GEMINI_FALLBACK = "Puck"
@@ -501,7 +501,7 @@ def synth(text, voice, speed, use_ssml=False):
     """mp3 바이트 반환. 캐시가 있으면 그대로 준다."""
     path = os.path.join(CACHE, f"{cache_key(text, voice, speed, use_ssml)}.mp3")
     if voice in GEMINI_VOICES:                  # 저장본 확인·중복 방지·상한은 안에서 한다
-        return gemini.cached_or_generate(path, text)
+        return gemini.cached_or_generate(path, text, voice)
 
     if os.path.exists(path) and os.path.getsize(path) > 0:
         with open(path, "rb") as f:
@@ -641,7 +641,7 @@ class Handler(BaseHTTPRequestHandler):
         ip = self.headers.get("X-Forwarded-For", self.client_address[0]).split(",")[0].strip()
         # Azure 는 VPS CPU 를 안 쓰므로 생성 제한이 훨씬 느슨해도 된다.
         # 발음 탭은 자유 입력이라 요청이 전부 캐시 미스다 — 80/시간이면 몇 분 만에 막힌다.
-        if not cached and not rate_ok(ip, azure=is_neural):
+        if not cached and not rate_ok(ip, azure=is_neural or is_gemini):
             self._send(429, json.dumps({"error": "rate limited"}))
             return
 

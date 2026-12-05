@@ -1292,7 +1292,7 @@ const COL_DEL = "english_deleted";
 // 배포할 때마다 바꾼다. 실행 중인 페이지가 최신인지 판별하는 유일한 근거다.
 // GitHub Pages가 max-age=600을 보내고 iOS Safari는 그보다 더 오래 들고 있어서,
 // "고쳤는데 왜 그대로냐"가 반복됐다. 이 값으로 감지해 새로고침을 띄운다.
-const BUILD = "2026-11-30-07";
+const BUILD = "2026-12-05-01";
 
 // Supertonic 3 TTS 릴레이 (Hostinger VPS). iOS Safari가 프리미엄 음성을 웹에 주지 않아
 // 아이폰에서 기계음밖에 못 쓰던 문제를 서버 생성 mp3로 해결한다. 실패하면 기기 음성으로 폴백.
@@ -1317,21 +1317,18 @@ const TTS_REV = "4";
 // **2026-10-23: 대화톤에 맞는 넷만 남겼다** (Patrick: Andrew·Puck 외에는 대화톤에 안 맞는다). Puck 낮게·Andrew 낮게·
 // Christopher·Steffan 은 목록에서 뺐고, 블라인드 ★4 였던 Brian 을 올렸다. 서버는 빠진 이름도 계속 받아준다 —
 // 저장돼 있던 선택값은 아래 `VOICE_REMAP` 으로 한 번 옮긴다. 목록에 다시 추가하지 말 것.
+// **2026-12-05 Patrick: 설정 목록은 Gemini 유료 음성 셋만** (이전 음성은 차이가 너무 난다). Emma·Andrew·Brian·Puck 은
+// 발음 탭과 서버에만 남는다. Puck 은 유료 음성을 못 만들 때 서버가 대신 내는 음성이다.
+// 유료 음성은 서버가 문장마다 한 번만 만들어 저장한다. 발음 탭·`hermes-sync.py` 에 넣지 말 것(입력할 때마다 과금).
 const SRV_VOICES = [
-  { v: "Emma",        g: "F", n: "Emma ★5" },
-  { v: "Puck",        g: "M", n: "Puck ★5" },
-  { v: "Andrew",      g: "M", n: "Andrew" },
-  { v: "Brian",       g: "M", n: "Brian ★4" },
-  // 2026-11-30 Patrick 선택(낮은 톤, Gemini). **유료** — 서버가 문장마다 한 번만 만들어 저장하고 월 상한이 있다.
-  // `prewarmTTS`·`hermes-sync.py`·발음 탭 목록에 넣지 말 것 (듣지 않는 문장까지 과금된다).
   { v: "Enceladus",   g: "M", n: "Enceladus 낮은 톤 · 유료" },
+  { v: "Sadaltager",  g: "M", n: "Sadaltager 편안한 톤 · 유료" },
+  { v: "Algenib",     g: "M", n: "Algenib 대화 느낌 · 유료" },
 ];
 // 목록에서 빠진 음성 → 대신 쓸 음성. 가장 많이 쓰는 Andrew·Puck 로 옮긴다.
 const VOICE_REMAP = { PuckLow: "Puck", AndrewLow: "Andrew", Christopher: "Andrew", Steffan: "Andrew" };
 const SRV_PREFIX = "srv:";
-// Emma(여성)·Puck(남성)을 미리 생성해 둔다. `hermes-sync.py` 의 TTS_VOICES 와 같아야 한다 —
-// 다르면 캐시 키가 어긋나 미리 만든 음성을 못 쓰고 앱에서 매번 새로 생성한다.
-const DEFAULT_SRV_VOICE = SRV_PREFIX + "Emma";
+const DEFAULT_SRV_VOICE = SRV_PREFIX + "Enceladus";
 
 // 기본값을 바꿔도 `localStorage.et_voice` 에 저장된 예전 선택이 이긴다 —
 // 그대로 두면 Patrick 기기는 계속 Supertonic 이 나온다(실제로 그랬다).
@@ -1355,6 +1352,17 @@ const DEFAULT_SRV_VOICE = SRV_PREFIX + "Emma";
       localStorage.setItem("et_voice", DEFAULT_SRV_VOICE);
     }
   } catch (e) { /* 저장 실패는 무시 — 기본값으로 동작한다 */ }
+})();
+// 목록에서 뺀 서버 음성(Emma 등)을 골라 둔 기기는 한 번 기본 음성으로 옮긴다. 기기 음성 선택은 존중한다.
+(function migrateToPaidVoicesOnce() {
+  try {
+    if (localStorage.getItem("et_voice_m3")) return;
+    localStorage.setItem("et_voice_m3", "1");
+    const cur = localStorage.getItem("et_voice") || "";
+    if (cur.startsWith(SRV_PREFIX) && !SRV_VOICES.some(o => SRV_PREFIX + o.v === cur)) {
+      localStorage.setItem("et_voice", DEFAULT_SRV_VOICE);
+    }
+  } catch (e) { /* 저장 실패는 무시 */ }
 })();
 // paintVoices()가 스크립트 앞쪽 loadVoices()에서 먼저 호출되므로 여기 둔다.
 // 아래쪽에 두면 TDZ(선언 전 접근)로 스크립트 전체가 죽는다 — 실제로 겪었다.
@@ -6677,8 +6685,6 @@ document.getElementById("impSave").onclick = async () => {
           + (picked[0].category === CAT_DRILL
             ? " — 「복습」 탭 「실수 드릴」에서 훈련하세요" : " — 「오늘」 탭에서 학습 체크하세요"));
     rerenderActive();
-    prewarmTTS(added.concat(updated.map(u => ({ expression: u.expression, rhythm: u.patch.rhythm,
-      source: SRC_REVIEW, track: u.patch.track }))));
   } catch (err) {
     console.error(err);
     toast("저장 실패 — 연결을 확인해주세요");
@@ -6686,22 +6692,7 @@ document.getElementById("impSave").onclick = async () => {
   btn.disabled = false; btn.textContent = "저장";
 };
 
-// 새로 들어온 문장 음성을 미리 받아둔다. 실패해도 무시 — 필요할 때 그 자리에서 만들어진다.
-function prewarmTTS(items) {
-  const texts = [];
-  // 재생은 `speechText()` 로 가므로 캐시 키를 맞추려면 똑같이 가공해야 한다 — `plain()` 은 화살표를
-  // 공백으로 지워 키가 어긋난다 (2026-10-14).
-  items.forEach(e => { texts.push(e.expression); if (e.rhythm) texts.push(e.rhythm); });
-  // Emma(여성)·Puck·Andrew(남성). hermes-sync.py 의 TTS_VOICES 와 같아야 캐시가 맞는다.
-  const voices = [DEFAULT_SRV_VOICE.slice(SRV_PREFIX.length), "Puck", "Andrew"];
-  texts.filter(Boolean).forEach(t => voices.forEach(v => {
-    fetch(`${TTS_URL}?r=${TTS_REV}&t=${encodeURIComponent(speechText(t))}&v=${v}&s=${TTS_SPEED}`).catch(() => {});
-  }));
-  // 오픽은 문장별 🔊 가 있다 — 기본 음성만 문장 단위로 미리 받는다(음성 3개 × 문장 8개는 과하다).
-  items.filter(isOpic).forEach(e => opicSentences(e).forEach(sn => {
-    fetch(`${TTS_URL}?r=${TTS_REV}&t=${encodeURIComponent(speechText(sn))}&v=${voices[0]}&s=${TTS_SPEED}`).catch(() => {});
-  }));
-}
+// 새 문장의 음성을 미리 받아 두지 않는다 (2026-12-05) — 설정 음성이 전부 유료라 듣지 않는 문장까지 과금된다.
 
 // ═══════════════ 카드 수정 (2026-09-28) ═══════════════
 // 「영어와 한국어 뜻이 1:1로 안 맞는 카드를 직접 고치고 싶다」는 Patrick 요청에서 나왔다.
@@ -6851,7 +6842,6 @@ document.getElementById("edSave").onclick = async () => {
     // merge:true — patch 에 없는 stage·nextReview·studied 는 서버에서 그대로 남는다.
     await db.collection(COL_EXPR).doc(e.id).set(patch, { merge: true });
     toast("수정했습니다 — 복습 기록은 그대로입니다");
-    prewarmTTS([e]);            // 문장이 바뀌었으면 새 음성을 미리 받아둔다
   } catch (err) {
     console.error(err);
     Object.assign(e, keep);     // 실패하면 화면을 되돌린다

@@ -58,7 +58,7 @@ function loadApp({ keepBake = false } = {}) {
 }
 
 test("반복 모드는 쉼까지 붙인 한 파일을 오디오 자체 반복으로 튼다 (타이머 없음)", async () => {
-  for (const [mode, gap] of [[1, 300], [2, "follow"]]) {
+  for (const [mode, gap] of [[1, 500], [2, "follow"]]) {
     const app = loadApp();
     app.start(mode);
     await app.tick();

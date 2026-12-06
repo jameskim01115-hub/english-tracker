@@ -339,7 +339,7 @@
      버튼 두 개가 문장 폭을 60px 넘게 먹어 **스마트폰에서 줄바꿈이 늘고 정렬이 어긋났다**
      (Patrick 지적). 버튼을 합치고 글 배치는 🔁 이전으로 되돌렸다 — 한국어(뜻·번역·발음)는
      다시 영어 줄 **아래 전체 폭**이다(`.row-main` 제거). 버튼도 32px(작은 것 26px)로 되돌렸다.
-     상태는 색 + 작은 배지(0.3 / 따라)로만 보여준다. **버튼을 다시 둘로 쪼개지 말 것.** */
+     상태는 색 + 작은 배지(0.5 / 따라)로만 보여준다. **버튼을 다시 둘로 쪼개지 말 것.** */
   .spk.lp-shadow { background: rgba(90,169,255,.16); border-color: rgba(90,169,255,.4); color: var(--blue); }
   .spk.lp-repeat { background: rgba(62,207,142,.16); border-color: rgba(62,207,142,.45); color: var(--green); }
   .spk[data-tag]::after {
@@ -1301,7 +1301,7 @@ const COL_DEL = "english_deleted";
 // 배포할 때마다 바꾼다. 실행 중인 페이지가 최신인지 판별하는 유일한 근거다.
 // GitHub Pages가 max-age=600을 보내고 iOS Safari는 그보다 더 오래 들고 있어서,
 // "고쳤는데 왜 그대로냐"가 반복됐다. 이 값으로 감지해 새로고침을 띄운다.
-const BUILD = "2026-12-05-09";
+const BUILD = "2026-12-06-01";
 
 // Supertonic 3 TTS 릴레이 (Hostinger VPS). iOS Safari가 프리미엄 음성을 웹에 주지 않아
 // 아이폰에서 기계음밖에 못 쓰던 문제를 서버 생성 mp3로 해결한다. 실패하면 기기 음성으로 폴백.
@@ -2311,7 +2311,7 @@ function playOnce(text, btn, onEnd, k = voiceFor(btn)) {
 // **스마트폰에서 문장이 짧게 접히고 정렬이 어긋났다** (Patrick 지적) — 그래서 **하나로 합쳤다.**
 // 탭할 때마다 모드가 돈다:
 //   1번 그냥 재생    — 예전 🔊 그대로 한 번만
-//   2번 쉐도잉       — 0.3초 쉬고 다시 (원어민 소리에 겹쳐 말하기)
+//   2번 쉐도잉       — 0.5초 쉬고 다시 (원어민 소리에 겹쳐 말하기)
 //   3번 따라 말하기  — 문장 길이만큼 쉬고 다시 (긴 문장은 무릎점 위로 여유를 더 준다)
 //   4번 끔
 // **모드는 기억하지 않는다** — 카드를 다시 열면 언제나 「그냥 재생」부터다.
@@ -2322,10 +2322,10 @@ function playOnce(text, btn, onEnd, k = voiceFor(btn)) {
 // 고정 초 대신 문장 길이에 비례시키는 이유: 1.5초 고정이면 짧은 표현엔 길고 긴 문장은 절반도 못 말한다.
 const CYC_MODES = [
   null,                                                                 // 0 — 한 번만 재생
-  { cls: "lp-shadow", tag: "0.3", toast: "쉐도잉 반복 — 0.3초 간격" },
+  { cls: "lp-shadow", tag: "0.5", toast: "쉐도잉 반복 — 0.5초 간격" },
   { cls: "lp-repeat", tag: "따라", toast: "따라 말하기 반복 — 문장 길이만큼 쉽니다" },
 ];
-const LOOP_SHADOW_GAP_MS = 300;
+const LOOP_SHADOW_GAP_MS = 500;   // 2026-12-06: 0.3 → 0.5초 (턴이 빨라 쉐도잉이 어렵다는 Patrick 지적)
 // 2026-09-15 × 1.2 · 1~6초로 시작했다가 Patrick 이 「조금 길다」고 해서 × 1.0 으로 줄였다.
 // **2026-09-16: 위쪽 상한(5초)을 사실상 없앴다.** 긴 문장은 재생이 5초를 넘는데 쉼은 5초에서
 // 잘려 「따라 말할 시간이 모자란다」가 됐다 (Patrick 지적).
@@ -2355,7 +2355,7 @@ let loopSeq = 0;
 // 그 함수가 이 값들을 읽는다 (CLAUDE.md 「절대 규칙」 — TDZ 로 앱 전체가 죽은 전례가 있다).
 const SAY_GO_MODES = [
   { cls: "", label: "🔊 재생" },
-  { cls: "lp-shadow", label: "🔁 쉐도잉 반복 · 0.3초" },
+  { cls: "lp-shadow", label: "🔁 쉐도잉 반복 · 0.5초" },
   { cls: "lp-repeat", label: "🔁 따라 말하기 반복" },
 ];
 let sayLoop = null;      // { id, text, voice, speed, mode, timer }
@@ -2549,7 +2549,7 @@ function spkBtn(text, sm, loopable = isFullSentence(text), voice = "") {
 const AB_REPS = [10, 20];           // 5회는 2026-10-23 에 없앴다 (Patrick)
 const AB_GAP_MS = 700;              // 듣기 구간·흘려듣기 반복 사이
 const AB_ITEM_GAP_MS = 1200;        // 표현이 바뀔 때 (기기 음성 폴백 경로)
-// 쉐도잉 구간 비율: 앞 30% 듣기 → 가운데 겹쳐 따라 하기(0.3초, 카드 🔁 와 같은 상수) →
+// 쉐도잉 구간 비율: 앞 30% 듣기 → 가운데 겹쳐 따라 하기(0.5초, 카드 🔁 와 같은 상수) →
 // 뒤 30% 따라 말하기(문장 길이만큼 무음, 카드 🔁 와 같은 `repeatGap()`).
 // 10회 = 3/4/3, 20회 = 6/8/6. **`LOOP_SHADOW_GAP_MS`·`repeatGap()` 을 여기서 따로 정의하지 말 것.**
 const AB_SHADOW_RATIO = 0.3;
@@ -3324,7 +3324,7 @@ function saySpeak(text, voice, speed, onEnd) {
 }
 
 // ══════ 발음 탭의 「재생」도 탭할 때마다 단계가 오른다 (2026-09-17 Patrick 요청) ══════
-// 카드 🔊 와 **완전히 같은 사이클**이다: 그냥 재생 → 쉐도잉(0.3초) → 따라 말하기 → 끔.
+// 카드 🔊 와 **완전히 같은 사이클**이다: 그냥 재생 → 쉐도잉(0.5초) → 따라 말하기 → 끔.
 // 간격 규칙(`LOOP_SHADOW_GAP_MS`·`repeatGap()`)과 「그냥 재생」의 6초 리셋(`CYC_IDLE_MS`)까지
 // 같은 상수를 쓴다 — 두 화면의 감각이 어긋나면 안 되므로 **여기서 따로 정의하지 말 것.**
 // 카드와 다른 점은 표시뿐이다. 작은 아이콘 버튼이 아니라 큰 버튼이라 배지 대신 글자로 알린다.

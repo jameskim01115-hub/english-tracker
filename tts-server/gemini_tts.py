@@ -30,12 +30,15 @@ STYLE = ("adult American man with a deep voice, natural everyday conversation, "
 STYLE_REV = "g1"
 # 2026-12-05 Patrick 추가: Sadaltager 는 같은 낮은 톤, Algenib 은 담백한 일상 대화(샘플 R3).
 # 처음의 "lively and expressive" 는 연기하는 것처럼 들려 뺐다 — 지시를 적게 줄수록 편안했다.
-CHAT_STYLE = "adult American man, natural everyday conversation, relaxed, not reading aloud, not acting"
+# 2026-12-06 Patrick: 긴 문장이 너무 빠르다 → 속도를 낮추고 문장 끝 1초·쉼표 0.5초 쉬게 지시(a4). a3=약한 지시(쉼 0.4~0.5초). 되돌리려면 a3/a2 로.
+CHAT_STYLE = ("adult American man, natural everyday conversation, relaxed, not reading aloud, not acting, "
+              "slow unhurried pace, leave a full one second of silence after every sentence, "
+              "and a half second pause at every comma")
 # 질문 전용 (2026-12-05): 묻는 목소리와 대답하는 목소리가 같으면 혼자 묻고 답하는 느낌이라 여자 음성으로 고정.
 QUESTION_STYLE = "adult American woman, natural everyday conversation, relaxed, not reading aloud, not acting"
 VOICES = {VOICE: STYLE, "Sadaltager": STYLE, "Algenib": CHAT_STYLE, "Erinome": QUESTION_STYLE}
 # 말투를 바꾼 목소리의 판만 올린다 — 다른 목소리의 저장본은 그대로 쓴다(= 다시 과금하지 않는다).
-STYLE_REVS = {VOICE: STYLE_REV, "Sadaltager": STYLE_REV, "Algenib": "a2", "Erinome": "q1"}
+STYLE_REVS = {VOICE: STYLE_REV, "Sadaltager": STYLE_REV, "Algenib": "a4", "Erinome": "q1"}
 
 DEFAULT_CAP_USD = 5.0
 RETRY_AFTER = datetime.timedelta(minutes=10)

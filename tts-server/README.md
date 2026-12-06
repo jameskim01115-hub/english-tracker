@@ -171,6 +171,14 @@ ssh hermes "docker cp /root/tts/prewarm.py english-tts:/tmp/ && \
 - **배포 순서**: 서버 배포 → `/health` 에 `gemini` 확인 → 앱 push. 앱이 먼저면 옛 서버가 Emma 를 1년 캐시로 보낸다.
 - 추가 방어: 전체 시간당 150문장, 동시 2건, 청구됐을 수 있는 실패는 문장당 2번까지(`*.mp3.fail`).
 
+## Algenib 말투 a4 (2026-12-06)
+
+긴 문장이 너무 빠르다는 Patrick 요청으로 `CHAT_STYLE` 에 「느린 속도 · 문장 끝 1초 · 쉼표 0.5초」를 지시했다(`STYLE_REVS["Algenib"]` = `a4`).
+지시는 정확히 지켜지지 않고 문장마다 들쭉날쭉하다(문장 끝 쉼 약 0.4~0.9초, 이전 0.1~0.4초). 새로 만드는 Algenib 문장은 전부 a4.
+카드 문장 459개는 같은 날 일괄 처리로 다시 만들었고(약 $0.24), 이전 a2 저장본 459개는 삭제했다. 일괄 스크립트는 `prewarm/batch_alg.py`(서버 `/root/tts/cache/prewarm`) —
+말투를 또 바꾸면 `STYLE_REVS` 를 올린 뒤 같은 방식으로 컨테이너 안에서 돌린다(`docker cp` 후 `docker exec -d`, 로그는 `/cache/prewarm/*.log`).
+되돌리려면 `CHAT_STYLE` 을 옛 문구로, 판 번호를 `a2` 로 하고 재배포한 뒤 위 일괄을 다시 돌려야 한다(a2 저장본은 지웠다).
+
 ## 다시 만들기 (2026-12-05)
 
 `POST /regen?t=&v=` — 앱의 🔊 길게 누르기. 앱 출처만, 저장본이 있는 유료 음성 문장만, 하루 10번(`REGEN_PER_DAY`, `regen.json`).
